@@ -1,0 +1,37 @@
+{
+  "name": "esper-magician-android",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "tauri": "tauri",
+    "app:dev": "tauri dev",
+    "mock": "python3 tools/mock-screen/mock_screen.py"
+  },
+  "dependencies": {
+    "@jsquash/jpeg": "^1.6.0",
+    "gifenc": "^1.0.3",
+    "gifuct-js": "^2.1.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-log": "^2.10.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "fake-indexeddb": "^6.2.8",
+    "happy-dom": "^21.0.4",
+    "oxlint": "^1.90.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.6",
+    "vitest": "^5.1.0",
+    "@tauri-apps/cli": "^2.12.6"
+  }
+}

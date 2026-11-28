@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The screen serves plain http (no https) on the local network: at its address on your Wi-Fi
+  (a private address like 192.168.0.16), at esper-xxxxxx.local, and at 192.168.4.1 on its own
+  ESPER-XXXXXX hotspot. 10.0.2.2 is the computer running the Android emulator (the mock screen).
+
+  A network security config can't list address ranges, so plain http is allowed in general
+  (base-config); the named addresses below say what it is for. Requests to the screen go through
+  the app's Rust code, which doesn't use Android's Java networking at all; this file covers the
+  parts that do (the webview and Kotlin).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.4.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="true">local</domain>
+    </domain-config>
+</network-security-config>

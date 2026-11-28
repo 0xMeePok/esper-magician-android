@@ -1,0 +1,367 @@
+/*
+ * The app's bare-bones layout: a top bar, section tabs, and the logs always on screen
+ * (beside the content on a wide window, below it on a phone). The picture parts keep the
+ * website's styles from index.css and components/*.css.
+ */
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+.app {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) 44%;
+  grid-template-areas: 'bar' 'tabs' 'main' 'dock';
+  background: var(--color-page);
+}
+
+@media (min-width: 900px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 44%);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas: 'bar bar' 'tabs dock' 'main dock';
+  }
+}
+
+.app-bar {
+  grid-area: bar;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-line);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.app-bar h1 {
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 650;
+}
+
+.app-bar__meta {
+  color: var(--color-secondary);
+}
+
+.app-bar__screen {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+
+.app-bar__screen code,
+.flash code,
+.serial code,
+.setup code {
+  overflow-wrap: anywhere;
+}
+
+.app-bar__screen--on::before {
+  content: '● ';
+  color: var(--color-accent);
+}
+
+.app-bar__screen--failed::before {
+  content: '● ';
+  color: var(--color-danger);
+}
+
+.app-bar__screen--off::before,
+.app-bar__screen--none::before {
+  content: '○ ';
+  color: var(--color-radio);
+}
+
+.tabs {
+  grid-area: tabs;
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px 0;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-page);
+  overflow-x: auto;
+}
+
+.tabs__tab {
+  appearance: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  padding: 8px 14px;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--color-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tabs__tab[aria-selected='true'] {
+  background: var(--color-surface);
+  border-color: var(--color-line);
+  color: var(--color-ink);
+  font-weight: 600;
+  margin-bottom: -1px;
+}
+
+.app-main {
+  grid-area: main;
+  overflow: auto;
+  padding: 12px;
+  min-width: 0;
+}
+
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+.app-main .flash,
+.app-main .serial {
+  max-width: 640px;
+}
+
+.picture .flash {
+  max-width: none;
+}
+
+.picture__columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.picture__columns .preview-column {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.picture__columns .controls {
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 560px;
+}
+
+.dock {
+  grid-area: dock;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-surface);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (min-width: 900px) {
+  .dock {
+    border-top: none;
+    border-left: 1px solid var(--color-line);
+  }
+}
+
+.tabs--dock {
+  background: var(--color-page);
+}
+
+.dock__panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  overflow: auto;
+}
+
+.dock__panel[hidden] {
+  display: none;
+}
+
+.dock .serial,
+.dock .app-log {
+  max-width: none;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dock .serial--checks {
+  display: block;
+}
+
+.dock .serial__log {
+  flex: 1;
+  min-height: 80px;
+  height: auto;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.serial__top,
+.app-log__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.serial__top h3,
+.app-log__top h3 {
+  font-size: 15px;
+  line-height: 20px;
+  margin: 0;
+}
+
+.app-log__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 13px;
+}
+
+.app-log__line--warn {
+  color: #92400e;
+}
+
+.app-log__line--error {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.serial__actions,
+.log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.log-tools__message {
+  font-size: 13px;
+}
+
+.button-small {
+  padding: 6px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border-color: var(--color-line);
+}
+
+.button-small.button-primary {
+  width: auto;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.button:disabled,
+.button[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.flash h3 {
+  font-size: 16px;
+  line-height: 24px;
+  margin: 0 0 4px;
+}
+
+.flash__known,
+.discovery,
+.setup {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  padding: 12px;
+}
+
+.discovery__list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.discovery__item {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.info-table {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 8px 0;
+  font-size: 14px;
+}
+
+.info-table dt {
+  color: var(--color-secondary);
+}
+
+.info-table dd {
+  margin: 0;
+}
+
+.setup__steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.setup label {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  font-weight: 600;
+}
+
+.setup input:not([type='radio']):not([type='checkbox']) {
+  font: inherit;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.setup__networks {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  margin: 8px 0;
+  padding: 8px;
+}
+
+.setup .setup__network,
+.setup .setup__reveal {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 400;
+  margin-top: 4px;
+}
+
+.setup__form .button-primary {
+  margin-top: 12px;
+}
