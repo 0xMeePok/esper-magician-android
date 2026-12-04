@@ -14,7 +14,23 @@ import {
 import LogTools from './LogTools.tsx'
 import './serial-panel.css'
 
-const VIEW_STORAGE_KEY = 'esper-magician:serial-view'
+type SerialPanelProps = {
+  log: LogLine[]
+  expected: Expected | null
+  /** The address the log is read from, if this app knows one. */
+  knownUrl: string | null
+  wifiLog: WifiLogState
+  lastHeard: number | null
+  onStart: () => void
+  onStop: () => void
+  onClear: () => void
+  /** Makes Wi-Fi sends go to the screen at these addresses. */
+  onUseScreen: (url: string, localUrl: string | null) => void
+  /** Lines to leave out of the view (a page's own chatter), as on the website. */
+  hide?: RegExp
+}
+
+const VIEW_STORAGE_KEY = 'kybernetics:serial-view'
 type View = 'wifi' | 'all'
 
 function readView(): View {
@@ -25,27 +41,25 @@ function readView(): View {
   }
 }
 
+const MARK: Record<Check['status'], string> = { ok: '✓', bad: '✗', waiting: '…' }
+
 function lineText(line: LogLine) {
   return `${line.source === 'note' ? '[note] ' : ''}${line.text}`
 }
 
-type LogProps = {
-  log: LogLine[]
-  /** The address the log is read from, if this app knows one. */
-  knownUrl: string | null
-  wifiLog: WifiLogState
-  lastHeard: number | null
-  onStart: () => void
-  onStop: () => void
-  onClear: () => void
-}
-
-/** The screen's own log, read over Wi-Fi, as received. */
-export default function SerialPanel({ log, knownUrl, wifiLog, lastHeard, onStart, onStop, onClear }: LogProps) {
+/** The screen's own log, read over Wi-Fi (GET /log), and what it says about what it shows. */
+export default function SerialPanel(props: SerialPanelProps) {
+  const { log, expected, knownUrl, wifiLog, lastHeard, hide } = props
   const headingId = useId()
   const pre = useRef<HTMLPreElement>(null)
   const [view, setView] = useState<View>(readView)
-  const shown = useMemo(() => (view === 'wifi' ? log.filter(isWifiLine) : log), [log, view])
+  const checks = useMemo(() => checkBoardLog(log, expected), [log, expected])
+  const wifi = useMemo(() => screenWifi(log), [log])
+  const shown = useMemo(() => {
+    const lines = view === 'wifi' ? log.filter(isWifiLine) : log
+    return hide ? lines.filter((line) => !hide.test(line.text)) : lines
+  }, [log, view, hide])
+  const heardBoard = log.some((line) => line.source === 'board')
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
@@ -69,34 +83,53 @@ export default function SerialPanel({ log, knownUrl, wifiLog, lastHeard, onStart
 
   return (
     <section className="serial" aria-labelledby={headingId}>
-      <div className="serial__top">
-        <h3 id={headingId}>{FLASH_COPY.serialHeading}</h3>
-        <div className="serial__views" role="radiogroup" aria-label={FLASH_COPY.serialViewLabel}>
-          {(['all', 'wifi'] as const).map((option) => (
-            <label key={option} className="serial__view">
-              <input type="radio" name="serial-view" value={option} checked={view === option} onChange={() => chooseView(option)} />
-              {option === 'wifi' ? FLASH_COPY.serialViewWifi : FLASH_COPY.serialViewAll}
-            </label>
-          ))}
-        </div>
-      </div>
+      <h3 id={headingId}>{FLASH_COPY.serialHeading}</h3>
       <p className="helper serial__status">
-        {!knownUrl
-          ? FLASH_COPY.serialNoScreen
-          : wifiLog === 'off'
-            ? `Not reading. ${FLASH_COPY.serialHelper}`
-            : (
-                <>
-                  {FLASH_COPY.serialReadingWifi} <code>{knownUrl}</code>
-                  {lastHeard ? ` · last answer ${Math.max(0, Math.round((now - lastHeard) / 1000))} s ago` : ''}
-                </>
-              )}
+        {!knownUrl ? (
+          FLASH_COPY.serialNoScreen
+        ) : wifiLog === 'off' ? (
+          `Not reading. ${FLASH_COPY.serialHelper}`
+        ) : (
+          <>
+            {FLASH_COPY.serialReadingWifi} <code>{knownUrl}</code>
+            {lastHeard ? ` · last answer ${Math.max(0, Math.round((now - lastHeard) / 1000))} s ago` : ''}
+          </>
+        )}
       </p>
       {wifiLog === 'failed' ? (
         <p className="board-error" role="alert">
           {FLASH_COPY.serialWifiFailed}
         </p>
       ) : null}
+
+      {heardBoard ? <WifiCard wifi={wifi} knownUrl={knownUrl} onUseScreen={props.onUseScreen} /> : null}
+
+      {heardBoard ? (
+        <div className="serial__checks">
+          <h4>{FLASH_COPY.serialChecksHeading}</h4>
+          <ul>
+            {checks.map((check) => (
+              <li key={check.id} className={`serial__check serial__check--${check.status}`}>
+                <span aria-hidden="true">{MARK[check.status]}</span>
+                <span>
+                  {check.label}
+                  {check.detail ? <span className="helper"> {check.detail}</span> : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="helper">{FLASH_COPY.serialChecksNote}</p>
+        </div>
+      ) : null}
+
+      <div className="serial__views" role="radiogroup" aria-label={FLASH_COPY.serialViewLabel}>
+        {(['all', 'wifi'] as const).map((option) => (
+          <label key={option} className="serial__view">
+            <input type="radio" name="serial-view" value={option} checked={view === option} onChange={() => chooseView(option)} />
+            {option === 'wifi' ? FLASH_COPY.serialViewWifi : FLASH_COPY.serialViewAll}
+          </label>
+        ))}
+      </div>
 
       <pre ref={pre} className="serial__log" aria-live="off" tabIndex={0}>
         {shown.length
@@ -115,53 +148,15 @@ export default function SerialPanel({ log, knownUrl, wifiLog, lastHeard, onStart
 
       <div className="serial__actions">
         {wifiLog === 'off' ? (
-          <button type="button" className="button button-small" onClick={onStart} disabled={!knownUrl}>
+          <button type="button" className="button button-file" onClick={props.onStart} disabled={!knownUrl}>
             {FLASH_COPY.serialWatchWifi}
           </button>
         ) : (
-          <button type="button" className="button button-small" onClick={onStop}>
+          <button type="button" className="button button-file" onClick={props.onStop}>
             {FLASH_COPY.serialStop}
           </button>
         )}
-        <LogTools what="screen-log" text={() => shown.map(lineText).join('\n') + '\n'} onClear={onClear} />
-      </div>
-    </section>
-  )
-}
-
-const MARK: Record<Check['status'], string> = { ok: '✓', bad: '✗', waiting: '…' }
-
-type ChecksProps = {
-  log: LogLine[]
-  expected: Expected | null
-  knownUrl: string | null
-  /** Makes Wi-Fi sends go to the screen at these addresses. */
-  onUseScreen: (url: string, localUrl: string | null) => void
-}
-
-/** What the screen's log says: "What your screen would show", and the checks. */
-export function ChecksPanel({ log, expected, knownUrl, onUseScreen }: ChecksProps) {
-  const checks = useMemo(() => checkBoardLog(log, expected), [log, expected])
-  const wifi = useMemo(() => screenWifi(log), [log])
-  const heardBoard = log.some((line) => line.source === 'board')
-  return (
-    <section className="serial serial--checks" aria-label={FLASH_COPY.serialChecksHeading}>
-      <WifiCard wifi={wifi} heard={heardBoard} knownUrl={knownUrl} onUseScreen={onUseScreen} />
-      <div className="serial__checks">
-        <h4>{FLASH_COPY.serialChecksHeading}</h4>
-        {!heardBoard ? <p className="helper">{FLASH_COPY.serialEmpty}</p> : null}
-        <ul>
-          {checks.map((check) => (
-            <li key={check.id} className={`serial__check serial__check--${check.status}`}>
-              <span aria-hidden="true">{MARK[check.status]}</span>
-              <span>
-                {check.label}
-                {check.detail ? <span className="helper"> {check.detail}</span> : null}
-              </span>
-            </li>
-          ))}
-        </ul>
-        <p className="helper">{FLASH_COPY.serialChecksNote}</p>
+        <LogTools what="screen-log" text={() => shown.map(lineText).join('\n') + '\n'} onClear={props.onClear} />
       </div>
     </section>
   )
@@ -170,27 +165,25 @@ export function ChecksPanel({ log, expected, knownUrl, onUseScreen }: ChecksProp
 /** What the screen would show about its Wi-Fi, for when the screen itself is dark. */
 function WifiCard({
   wifi,
-  heard,
   knownUrl,
   onUseScreen,
 }: {
   wifi: ScreenWifi | null
-  heard: boolean
   knownUrl: string | null
   onUseScreen: (url: string, localUrl: string | null) => void
 }) {
   return (
     <div className="serial__screen" aria-live="polite">
       <h4>{FLASH_COPY.screenWouldShow}</h4>
-      {!wifi ? <p className="helper">{heard ? FLASH_COPY.wifiWaiting : FLASH_COPY.serialEmpty}</p> : null}
+      {!wifi ? <p className="helper">{FLASH_COPY.wifiWaiting}</p> : null}
       {wifi?.hotspot ? (
         <div className="serial__hotspot">
           <p>
             <strong>{FLASH_COPY.setupMode}</strong>
           </p>
           <p>
-            Join the Wi-Fi network <strong className="serial__ssid">{wifi.hotspot.name}</strong> (no password), then use the
-            Wi-Fi setup tab (address {wifi.hotspot.url}).
+            Join the Wi-Fi network <strong className="serial__ssid">{wifi.hotspot.name}</strong> (no password), then use link →
+            setup (address {wifi.hotspot.url}).
           </p>
           <p className="helper">{FLASH_COPY.setupNoInternet}</p>
         </div>

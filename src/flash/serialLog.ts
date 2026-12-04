@@ -1,7 +1,7 @@
 /**
  * The screen's log, line by line, read over Wi-Fi (GET /log). `board` lines are the screen's own
  * output; `note` lines are the app's remarks about the stream, such as a gap, and are labelled as
- * such. Every `board` line was received. (The website also had `esptool` lines from USB.)
+ * such. Every `board` line was received. (The website also has `esptool` lines from USB.)
  */
 export type LogLine = { source: 'board' | 'note'; text: string }
 
@@ -24,7 +24,7 @@ export class LineBuffer {
   }
 }
 
-/** What the app sent, to hold the screen's report up against. */
+/** What the website sent, to hold the screen's report up against. */
 export type Expected = { crc32: number; length: number }
 
 export type CheckStatus = 'ok' | 'bad' | 'waiting'
@@ -44,7 +44,7 @@ function lastIndex(lines: string[], pattern: RegExp): number {
 }
 
 // The screen's report on the picture it stored (main.c and media.c), or on why there isn't one.
-const STORED = /(JPEG|GIF), (\d+) bytes, CRC 0x([0-9a-f]{8}) OK/
+const STORED = /(JPEG|GIF|Text design|Shot counter|Clock|Proximity|Forehead|Spin the Bottle), (\d+) bytes, CRC 0x([0-9a-f]{8}) OK/
 const NO_PICTURE =
   /picture is damaged|picture header is damaged|stored picture not usable|no picture yet|picture is for a|picture not saved/
 
@@ -56,6 +56,24 @@ export function reportedPicture(log: LogLine[]): { crc32: number; length: number
     const match = line.text.match(STORED)
     if (match) return { crc32: parseInt(match[3]!, 16), length: Number(match[2]) }
     if (NO_PICTURE.test(line.text)) return 'none'
+  }
+  return null
+}
+
+const SHOTS_COUNT = /shots: count (\d+)/
+const SHOTS_ABSENT = /not showing the shot counter/
+
+/**
+ * The shot counter's count, from the newest line about it (shots.c), or 'absent' when the screen
+ * says it isn't showing one. Null if it hasn't said.
+ */
+export function reportedShots(log: LogLine[]): number | 'absent' | null {
+  for (let i = log.length - 1; i >= 0; i--) {
+    const line = log[i]!
+    if (line.source !== 'board') continue
+    const match = line.text.match(SHOTS_COUNT)
+    if (match) return Number(match[1])
+    if (SHOTS_ABSENT.test(line.text)) return 'absent'
   }
   return null
 }
@@ -77,12 +95,12 @@ export function checkBoardLog(log: LogLine[], expected: Expected | null): Check[
       : { id: 'boot', label: 'Player started', status: 'waiting' },
   )
 
-  // The app has no board picker (that was for USB installs), so this says what the screen
-  // reports it was built for, and its pins.
-  const board = last(lines, /board (devkit-\d+): .*BLK GPIO (\d+), button GPIO (\d+)/)
+  // Players before 1.14.0 add the button's GPIO to this line. The app has no board picker (that
+  // was for USB installs), so this says what the screen reports it was built for.
+  const board = last(lines, /board ([a-z0-9]+-[a-z0-9]+): .*BLK GPIO (\d+)/)
   checks.push(
     board
-      ? { id: 'board', label: `Built for the ${board[1]} board`, status: 'ok', detail: `backlight on GPIO ${board[2]}, button on GPIO ${board[3]}` }
+      ? { id: 'board', label: `Built for the ${board[1]} board`, status: 'ok', detail: `backlight on GPIO ${board[2]}` }
       : { id: 'board', label: 'Board it was built for', status: 'waiting' },
   )
 
@@ -116,8 +134,8 @@ export function checkBoardLog(log: LogLine[], expected: Expected | null): Check[
   // The ESP32 only writes to the screen (nothing is wired back), so this is as far as it can
   // tell: every pixel went out over SPI. Whether the glass shows them, it can't see.
   const sentLabel = 'Picture sent to the screen over SPI'
-  const drawn = /drew JPEG (\d+)x(\d+)|GIF (\d+)x(\d+) at/
-  const failed = /JPEG decode failed|GIF won't open|GIF frame failed/
+  const drawn = /drew JPEG (\d+)x(\d+)|GIF (\d+)x(\d+) at|drew (?:design|shot counter|clock) (\d+)x(\d+)/
+  const failed = /JPEG decode failed|GIF won't open|GIF frame failed|design won't open|shot counter won't open|clock won't open/
   const drawnAt = lastIndex(lines, drawn)
   const failedAt = lastIndex(lines, failed)
   if (failedAt > drawnAt) {
@@ -128,7 +146,7 @@ export function checkBoardLog(log: LogLine[], expected: Expected | null): Check[
       id: 'drawn',
       label: sentLabel,
       status: 'ok',
-      detail: `${match[1] ?? match[3]}×${match[2] ?? match[4]} pixels`,
+      detail: `${match[1] ?? match[3] ?? match[5]}×${match[2] ?? match[4] ?? match[6]} pixels`,
     })
   } else {
     // Nothing drawn since the last picture problem: the screen is on the test card.

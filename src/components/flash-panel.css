@@ -47,7 +47,7 @@
   gap: var(--space-2);
   padding: 12px 16px;
   background: var(--color-surface);
-  border: 1px solid var(--color-line);
+  border: var(--line) solid var(--color-line);
   border-radius: var(--radius-control);
   font-size: 14px;
   line-height: 20px;
@@ -66,7 +66,7 @@
   position: relative;
   height: 6px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: 0;
   background: #e9e7e1;
 }
 
@@ -82,7 +82,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   width: 30%;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--color-accent);
   animation: flash-busy 1.2s ease-in-out infinite;
 }
@@ -107,6 +107,47 @@
   }
 }
 
+.flash__wifi {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--color-surface);
+  border: var(--line) solid var(--color-line);
+  border-radius: var(--radius-control);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.flash__wifi h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.flash__wifi p {
+  margin: 0;
+}
+
+.flash__done {
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.flash__wifi label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.flash__wifi input {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--color-radio);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-weight: 400;
+}
+
 .flash__actions {
   display: flex;
   gap: var(--space-2);
@@ -116,10 +157,99 @@
   flex: 1;
 }
 
+.flash__boards {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px;
+  border: var(--line) solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.flash__boards legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.flash__boards > .helper {
+  margin: 0;
+}
+
+.flash__board {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.flash__board input {
+  margin-top: 3px;
+  accent-color: var(--color-accent);
+}
+
+.flash__board > span {
+  display: grid;
+}
+
 .flash__buttons {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.flash__buttons--one {
+  grid-template-columns: 1fr;
+}
+
+.flash__send-to {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.flash__send-to legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.flash__send-to-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border: var(--line) solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  font-size: 15px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.flash__send-to-item:has(input:checked) {
+  border-color: var(--color-ink);
+}
+
+.flash__send-to-item:has(input:disabled) {
+  cursor: default;
+}
+
+.flash__send-to-item input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--color-ink);
+}
+
+.flash__send-to-item .helper {
+  margin: 0;
+  font-size: 13px;
 }
 
 .flash__status--dismissable {
@@ -135,7 +265,7 @@
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 0;
   background: none;
   color: var(--color-secondary);
   font-size: 20px;
@@ -157,7 +287,7 @@
   display: grid;
   gap: 6px;
   padding: 12px 16px;
-  border: 1px solid var(--color-line);
+  border: var(--line) solid var(--color-line);
   border-radius: var(--radius-control);
   background: var(--color-surface);
   font-size: 14px;
@@ -181,7 +311,7 @@
   flex: 1;
   min-width: 0;
   padding: 8px 10px;
-  border: 1px solid var(--color-line);
+  border: var(--line) solid var(--color-line);
   border-radius: var(--radius-control);
   font: inherit;
 }
@@ -197,3 +327,21 @@
   font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+.flash__usb {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.flash__usb > summary {
+  cursor: pointer;
+  color: var(--color-secondary);
+}
+
+.flash__usb[open] {
+  display: grid;
+  gap: 8px;
+}
+
+.flash__usb > .helper {
+  margin: 0;
+}

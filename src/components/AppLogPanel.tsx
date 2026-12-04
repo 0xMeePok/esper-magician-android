@@ -35,9 +35,9 @@ export default function AppLogPanel() {
   }, [shown])
 
   return (
-    <section className="app-log" aria-label="App log">
+    <section className="panel app-log" aria-label="App log">
       <div className="app-log__top">
-        <h3>App log</h3>
+        <h2>App log</h2>
         <div className="app-log__filters" role="radiogroup" aria-label="Which lines to show">
           {FILTERS.map(([value, label]) => (
             <label key={value} className="serial__view">
@@ -70,7 +70,7 @@ export default function AppLogPanel() {
             ))
           : 'Nothing yet.'}
       </pre>
-      <div className="serial__actions">
+      <div className="serial__actions app-actions">
         <LogTools what="app-log" text={() => formatAppLog(shown)} onClear={clearAppLog} />
       </div>
     </section>

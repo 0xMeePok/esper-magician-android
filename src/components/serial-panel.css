@@ -23,7 +23,7 @@
   display: grid;
   gap: 6px;
   padding: 12px 16px;
-  border: 1px solid var(--color-line);
+  border: var(--line) solid var(--color-line);
   border-radius: var(--radius-control);
   background: var(--color-surface);
 }
@@ -73,6 +73,10 @@
   overflow-wrap: anywhere;
 }
 
+.serial__line--esptool {
+  color: #9fb4c7;
+}
+
 .serial__line--note {
   color: #e0c36a;
 }
@@ -87,7 +91,7 @@
   display: grid;
   gap: 6px;
   padding: 12px 16px;
-  border: 1px solid var(--color-line);
+  border: var(--line) solid var(--color-line);
   border-radius: var(--radius-control);
   background: var(--color-surface);
 }

@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { problemWords, SETUP_ADDRESS, type useSetup } from '../flash/setup.ts'
-import { callAndroid, ON_ANDROID } from '../native/android.ts'
+import { callAndroid } from '../native/android.ts'
+import { ON_ANDROID, ON_IOS } from '../native/platform.ts'
 import { addAppLog } from '../native/appLog.ts'
 import { openWifiSettings } from '../native/files.ts'
 
@@ -26,26 +27,27 @@ export default function SetupPanel({ setup, onCheckScreen }: { setup: Setup; onC
   }
 
   return (
-    <section className="flash setup" aria-label="Wi-Fi setup">
-      <h3>Set up a screen’s Wi-Fi</h3>
+    <section className="panel setup" aria-label="Wi-Fi setup">
+      <h2>Set up a screen’s Wi-Fi</h2>
       <ol className="setup__steps">
         <li>
           Plug the screen in. With no Wi-Fi saved (or after 6 failed tries on the saved one) it opens its own Wi-Fi called{' '}
           <strong>ESPER-XXXXXX</strong>, with no password.
         </li>
         <li>
-          Join that network in your {ON_ANDROID ? 'phone’s' : 'Mac’s'} Wi-Fi settings.{' '}
+          Join that network in {ON_IOS ? 'Settings → Wi-Fi' : ON_ANDROID ? 'your phone’s Wi-Fi settings' : 'your Wi-Fi settings'}.{' '}
           <button type="button" className="link-button" onClick={() => void openWifiSettings()}>
-            Open Wi-Fi settings
+            {ON_IOS ? 'Open Settings' : 'Open Wi-Fi settings'}
           </button>
           . It has no internet; that’s expected.
           {ON_ANDROID ? ' If Android asks whether to stay connected, choose to stay.' : ''}
+          {ON_IOS ? ' iOS opens this app’s own page in Settings; tap back to Settings, then Wi-Fi.' : ''}
         </li>
         <li>Come back here and press Find networks.</li>
       </ol>
 
       <label htmlFor={addressId}>Screen’s set-up address</label>
-      <div className="flash__connect-row">
+      <div className="flash__connect-row app-actions">
         <input
           id={addressId}
           value={setup.address}
@@ -55,18 +57,18 @@ export default function SetupPanel({ setup, onCheckScreen }: { setup: Setup; onC
           autoCorrect="off"
           spellCheck={false}
         />
-        <button type="button" className="button button-small" onClick={() => setup.setAddress(SETUP_ADDRESS)}>
+        <button type="button" className="button button-file button-small" onClick={() => setup.setAddress(SETUP_ADDRESS)}>
           Reset
         </button>
       </div>
       <p className="helper">
-        A real screen is always {SETUP_ADDRESS} on its hotspot. To try this with the mock screen, use its address instead: 127.0.0.1:PORT on
-        the Mac, 10.0.2.2:PORT in the Android emulator.
+        A real screen is always {SETUP_ADDRESS} on its hotspot. To try this with the mock screen, use its address instead: your
+        computer’s address and the port (10.0.2.2:PORT in the Android emulator, 127.0.0.1:PORT in the iPhone Simulator).
       </p>
       {!setup.base ? <p className="board-error">That isn’t an address.</p> : null}
 
-      <div className="flash__actions">
-        <button type="button" className="button button-small" onClick={() => void setup.check()} disabled={!setup.base || setup.checking}>
+      <div className="app-actions">
+        <button type="button" className="button button-file button-small" onClick={() => void setup.check()} disabled={!setup.base || setup.checking}>
           Check set-up mode
         </button>
         <button
@@ -196,11 +198,11 @@ function JoinStatus({ join, onCheckScreen, onReset }: { join: Setup['join']; onC
             . Wi-Fi sends go there now.
           </p>
           <p>Switch this device back to {join.ssid}, then check the screen. Its hotspot turns off by itself 90 seconds after joining.</p>
-          <div className="flash__actions">
+          <div className="app-actions">
             <button type="button" className="button button-primary button-small" onClick={onCheckScreen}>
               Check the screen
             </button>
-            <button type="button" className="button button-small" onClick={onReset}>
+            <button type="button" className="button button-file button-small" onClick={onReset}>
               Done
             </button>
           </div>

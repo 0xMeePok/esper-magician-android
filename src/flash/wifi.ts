@@ -1,6 +1,7 @@
 import type { Size } from '../crop.ts'
 import { header, screenRequest, ScreenRequestError } from '../native/http.ts'
 import type { KnownDevice } from './deviceStore.ts'
+import { readMediaHeader, type MediaKind } from './mediaImage.ts'
 
 /**
  * Talking to the screen over Wi-Fi, through the app's native HTTP (src/native/http.ts). The
@@ -44,6 +45,53 @@ export async function askInfo(base: string, timeoutMs = 6000): Promise<ScreenInf
   } catch {
     throw new WifiError('unreachable', "that address answered, but not like an ESPER screen (GET /info isn't JSON)")
   }
+}
+
+/** "1.5.0" before "1.6.0". */
+export function olderVersion(version: string, than: string): boolean {
+  const a = version.split('.').map((part) => Number.parseInt(part, 10) || 0)
+  const b = than.split('.').map((part) => Number.parseInt(part, 10) || 0)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0)
+  }
+  return false
+}
+
+/**
+ * The first player that shows each kind (firmware/main/media_format.h, from the firmware's
+ * history). An older one says the picture header is damaged and shows its test card.
+ */
+export const PLAYER_FOR: Record<MediaKind, string> = {
+  jpeg: '1.0.0',
+  gif: '1.0.0',
+  scene: '1.6.0',
+  shots: '1.7.0',
+  clock: '1.8.0',
+  near: '1.10.0',
+  guess: '1.13.0',
+  bottle: '1.17.0',
+}
+
+const KIND_WORDS: Record<MediaKind, string> = {
+  jpeg: 'pictures',
+  gif: 'GIFs',
+  scene: 'text designs',
+  shots: 'the shot counter',
+  clock: 'the clock',
+  near: 'the proximity screen',
+  guess: 'Forehead',
+  bottle: 'Spin the Bottle',
+}
+
+/** Says, before sending, when the screen's player is too old for what this is. */
+export function checkPlayer(image: Uint8Array, version: string | undefined) {
+  const kind = readMediaHeader(image)?.kind
+  if (!kind || !version || !olderVersion(version, PLAYER_FOR[kind])) return
+  throw new WifiError(
+    'failed',
+    `Your screen's player (${version}) is too old for ${KIND_WORDS[kind]}: it needs ${PLAYER_FOR[kind]} or newer, built with Wi-Fi on. ` +
+      "Players from 1.6.1 on have Wi-Fi off unless they are built with it (ESPER_WIFI), and updating a player takes USB.",
+  )
 }
 
 const sameScreen = (info: ScreenInfo, screen: Size) =>
@@ -156,6 +204,7 @@ export async function sendToScreen(
   }
   if (!base || !info) throw new WifiError('unreachable', reason)
   if (!sameScreen(info, screen)) throw new WifiError('other-screen')
+  checkPlayer(image, info.version)
   if (info.capacity && image.length > info.capacity) {
     throw new WifiError('failed', `That's ${image.length} bytes; this screen holds ${info.capacity}.`)
   }

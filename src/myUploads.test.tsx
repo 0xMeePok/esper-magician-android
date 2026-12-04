@@ -82,7 +82,7 @@ function labels(container: ParentNode) {
 }
 
 async function storedNames(): Promise<string[]> {
-  const open = indexedDB.open('esper-magician')
+  const open = indexedDB.open('kybernetics')
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     open.onsuccess = () => resolve(open.result)
     open.onerror = () => reject(open.error)
@@ -126,6 +126,7 @@ describe('My uploads section', () => {
   }
 
   it('shows three skeletons and does not flash the empty promise', () => {
+    window.history.replaceState(null, '', '/pictures')
     const html = renderToStaticMarkup(<App />)
     expect(html.match(/upload-skeleton/g)).toHaveLength(3)
     expect(html).not.toContain('No uploads yet.')
@@ -316,7 +317,7 @@ describe('saved uploads on the page', () => {
   it('keeps the preview when saving exceeds the quota', async () => {
     const container = await mountApp()
     await choose(container, new File([bytes], 'kept.png', { type: 'image/png' }))
-    const open = indexedDB.open('esper-magician')
+    const open = indexedDB.open('kybernetics')
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       open.onsuccess = () => resolve(open.result)
       open.onerror = () => reject(open.error)
