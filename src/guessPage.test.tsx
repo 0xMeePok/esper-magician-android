@@ -4,44 +4,25 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import App from './App.tsx'
-import { BOARD_STORAGE_KEY } from './boards.ts'
 import { FLASH_COPY } from './flash/copy.ts'
 import { readMediaHeader } from './flash/mediaImage.ts'
-import { browserDriver, setFlashDriver, type FlashDriver } from './flash/useFlash.ts'
+import { setFlashDriver } from './flash/useFlash.ts'
+import { fakeWifiScreen, knowTestScreen } from './testWifiScreen.ts'
 import { MEDIA_HEADER_BYTES } from './flashLayout.ts'
 import { deckName, deckWord, parseGuess } from './guess/guessCore.ts'
 
-const PORT = { getInfo: () => ({ usbVendorId: 0x1a86 }) } as unknown as SerialPort
-
 let root: Root | null = null
-let written: Uint8Array | null
-
-function fakeDriver(): FlashDriver {
-  return {
-    ...browserDriver,
-    hasWebSerial: () => true,
-    choosePort: async () => PORT,
-    loadFirmware: async (board) => ({
-      manifest: { name: 'ESPER player', version: '1.13.0', board, mediaOffset: 0x1d0000, builds: [{ chipFamily: 'ESP32', parts: [] }] },
-      chipFamily: 'ESP32',
-      parts: [{ data: new Uint8Array(4), address: 0x10000 }],
-    }),
-    writeOverUsb: async (_port, firmware, onProgress) => {
-      written = firmware.parts.at(-1)!.data
-      onProgress(1)
-    },
-  }
-}
+let screen: ReturnType<typeof fakeWifiScreen>
 
 beforeEach(() => {
   document.body.innerHTML = ''
   globalThis.indexedDB = new IDBFactory()
   localStorage.clear()
-  localStorage.setItem(BOARD_STORAGE_KEY, 'devkit-30')
+  knowTestScreen()
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.history.replaceState(null, '', '/forehead')
-  written = null
-  setFlashDriver(fakeDriver())
+  screen = fakeWifiScreen()
+  setFlashDriver(screen.driver)
 })
 
 afterEach(() => {
@@ -132,10 +113,10 @@ describe('Forehead page', () => {
     await click(document.querySelector<HTMLInputElement>('input[type="radio"][value="3"]')!)
     expect(document.body.textContent).toContain('2 decks, 48 words, 90 s a round, held with its pins on the left')
 
-    await click(button(FLASH_COPY.sendUsb), 200)
-    expect(written).not.toBeNull()
-    expect(readMediaHeader(written!)?.kind).toBe('guess')
-    const index = parseGuess(written!.subarray(MEDIA_HEADER_BYTES))!
+    await click(button(FLASH_COPY.sendWifi), 200)
+    expect(screen.last()).not.toBeNull()
+    expect(readMediaHeader(screen.last()!)?.kind).toBe('guess')
+    const index = parseGuess(screen.last()!.subarray(MEDIA_HEADER_BYTES))!
     expect([index.decks, index.seconds, index.turn]).toEqual([2, 90, 3])
     expect([deckName(index, 0), deckName(index, 1)]).toEqual(['ANIMALS', 'OUR CAFE'])
     expect([0, 1, 2, 3].map((k) => deckWord(index, 1, k))).toEqual(["SENOR PEPE'S", 'THE BEACH', 'LOST PASSPORT', 'SUNBURN'])

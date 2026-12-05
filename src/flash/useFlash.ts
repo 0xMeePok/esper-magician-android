@@ -229,7 +229,7 @@ export function useFlash({ screen, budget, source, identity, brightness, readsLo
     let firstError: unknown = null
     paused.current = true
     for (const [index, target] of targets.entries()) {
-      const name = nameFor(target)
+      const name = target.name
       try {
         setState({ phase: 'sending', fraction: 0, to: name, index, count: targets.length })
         const done = await activeDriver.sendToScreen(target, image, screen, (fraction) =>

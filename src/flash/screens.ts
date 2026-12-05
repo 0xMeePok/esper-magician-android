@@ -97,12 +97,14 @@ export function toggleSendTo(url: string) {
  * Where a send goes: the screens ticked under "Send to", the current one first; just the current
  * one when nothing else is ticked (or there's only one).
  */
-export function sendTargets(current: KnownDevice | null = readKnownDevice()): KnownDevice[] {
+export function sendTargets(current: KnownDevice | null = readKnownDevice()): SavedScreen[] {
   const ticked = state.screens.filter((screen) => state.sendTo.includes(screen.url))
   if (!current) return ticked
+  // The current screen under its saved name, if it has one.
+  const self: SavedScreen = state.screens.find((screen) => screen.url === current.url) ?? { ...current, name: nameFor(current) }
   const rest = ticked.filter((screen) => screen.url !== current.url)
-  const withCurrent = state.sendTo.includes(current.url) || ticked.length === 0 ? [current, ...rest] : rest
-  return withCurrent.length ? withCurrent : [current]
+  const withCurrent = state.sendTo.includes(current.url) || ticked.length === 0 ? [self, ...rest] : rest
+  return withCurrent.length ? withCurrent : [self]
 }
 
 function subscribe(listener: () => void) {

@@ -4,61 +4,25 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.tsx'
-import { BOARD_STORAGE_KEY } from './boards.ts'
 import { FLASH_COPY } from './flash/copy.ts'
 import { readMediaHeader } from './flash/mediaImage.ts'
-import { browserDriver, setFlashDriver, type FlashDriver } from './flash/useFlash.ts'
+import { setFlashDriver } from './flash/useFlash.ts'
+import { fakeWifiScreen, knowTestScreen } from './testWifiScreen.ts'
 import { MEDIA_HEADER_BYTES } from './flashLayout.ts'
 import { parseShots } from './shots/shotsCore.ts'
 
-const PORT = { getInfo: () => ({ usbVendorId: 0x10c4 }) } as unknown as SerialPort
-
 let root: Root | null = null
-let sent: string[]
-let written: Uint8Array | null
-let screenSays: ((text: string) => void) | null
-
-/** A screen on USB that records what it's sent, and can print lines of its own. */
-function fakeDriver(): FlashDriver {
-  return {
-    ...browserDriver,
-    hasWebSerial: () => true,
-    choosePort: async () => PORT,
-    loadFirmware: async (board) => ({
-      manifest: { name: 'ESPER player', version: '1.7.0', board, mediaOffset: 0x1d0000, builds: [{ chipFamily: 'ESP32', parts: [] }] },
-      chipFamily: 'ESP32',
-      parts: [{ data: new Uint8Array(4), address: 0x10000 }],
-    }),
-    writeOverUsb: async (_port, firmware, onProgress) => {
-      written = firmware.parts.at(-1)!.data
-      onProgress(1)
-    },
-    openImprov: async (_port, options) => {
-      screenSays = (text) => options.onText?.(new TextEncoder().encode(text))
-      return {
-        restart: async () => {},
-        waitForPlayer: async () => [],
-        joinWifi: async () => [],
-        close: async () => {},
-        sendLine: async (text: string) => {
-          sent.push(text)
-        },
-      }
-    },
-  }
-}
+let screen: ReturnType<typeof fakeWifiScreen>
 
 beforeEach(() => {
   document.body.innerHTML = ''
   globalThis.indexedDB = new IDBFactory()
   localStorage.clear()
-  localStorage.setItem(BOARD_STORAGE_KEY, 'devkit-30')
+  knowTestScreen()
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.history.replaceState(null, '', '/shots')
-  sent = []
-  written = null
-  screenSays = null
-  setFlashDriver(fakeDriver())
+  screen = fakeWifiScreen()
+  setFlashDriver(screen.driver)
 })
 
 afterEach(() => {
@@ -177,7 +141,7 @@ describe('Shots page', () => {
     expect(level()).toBe('The most')
   })
 
-  it('sends the counter over USB, starting from the count, drink, way up and placement shown', async () => {
+  it('sends the counter over Wi-Fi, starting from the count, drink, way up and placement shown', async () => {
     localStorage.setItem('kybernetics:shots-count', '5')
     await mount()
     await click(radio('tequila'))
@@ -186,11 +150,11 @@ describe('Shots page', () => {
     const canvas = document.querySelector<HTMLCanvasElement>('.shots-preview__canvas')!
     expect([canvas.width, canvas.height]).toEqual([320, 170])
     expect(document.body.textContent).toContain('tequila, sideways ↺, on your forehead, starting from 5')
-    await click(button(FLASH_COPY.sendUsb))
+    await click(button(FLASH_COPY.sendWifi))
     await settle(80)
-    expect(written).not.toBeNull()
-    expect(readMediaHeader(written!)?.kind).toBe('shots')
-    expect(parseShots(written!.subarray(MEDIA_HEADER_BYTES))).toEqual({ count: 5, drink: 1, turn: 1, place: 1 })
+    expect(screen.last()).not.toBeNull()
+    expect(readMediaHeader(screen.last()!)?.kind).toBe('shots')
+    expect(parseShots(screen.last()!.subarray(MEDIA_HEADER_BYTES))).toEqual({ count: 5, drink: 1, turn: 1, place: 1 })
     expect(JSON.parse(localStorage.getItem('kybernetics:shots-look')!)).toEqual({ drink: 1, turn: 1, place: 1 })
   })
 
@@ -216,38 +180,38 @@ describe('Shots page', () => {
     expect(document.body.textContent).toContain('The gyro board')
   })
 
-  it('changes the count on a connected screen, and follows the tips it counts', async () => {
+  it('follows the tips the screen counts, read from its log over Wi-Fi', async () => {
     await mount()
-    await click(button('Connect over USB'))
-    expect(document.body.textContent).toContain('Connected: the count changes on your screen too.')
+    expect(document.body.textContent).toContain('Tips on your screen show up here, read from its log over Wi-Fi.')
 
-    await click(button('+1'))
-    expect(sent).toEqual(['shots 1'])
-
-    // The screen counts a real tip: the page follows, and doesn't send it back.
-    await act(async () => screenSays!('I (5120) shots: count 7 (tipped to the right)\r\n'))
-    await settle()
+    // The screen counts a real tip: the page follows.
+    screen.says('I (5120) shots: count 7 (tipped to the right)\r\n')
+    await settle(1300)
     expect(shown()).toBe('7')
-    expect(sent).toEqual(['shots 1'])
 
-    // The drink, the way up and the placement go live too, and the page follows what the screen says it shows.
-    await click(radio('cognac'))
-    await click(radio('270'))
-    await click(radio('right'))
-    expect(sent).toEqual(['shots 1', 'shots drink 2', 'shots turn 3', 'shots place 3'])
-    await act(async () => screenSays!('I (5300) shots: drink cocktail, turn 2, place left\r\n'))
-    await settle()
+    // And shows what the screen says it shows.
+    screen.says('I (5300) shots: drink cocktail, turn 2, place left\r\n')
+    await settle(1300)
     expect(radio('cocktail').checked).toBe(true)
     expect(radio('180').checked).toBe(true)
     expect(radio('left').checked).toBe(true)
-    expect(sent).toHaveLength(4)
     // Older firmware doesn't say where it goes: the page keeps what it had.
-    await act(async () => screenSays!('I (5400) shots: drink beer, turn 2\r\n'))
-    await settle()
+    screen.says('I (5400) shots: drink beer, turn 2\r\n')
+    await settle(1300)
     expect(radio('left').checked).toBe(true)
 
-    await act(async () => screenSays!('W (6000) shots: not showing the shot counter: send it from the Shots page first\r\n'))
-    await settle()
+    screen.says('W (6000) shots: not showing the shot counter: send it from the Shots page first\r\n')
+    await settle(1300)
     expect(document.body.textContent).toContain('isn’t showing the shot counter yet')
+  }, 12000)
+
+  it('says when the screen’s player is too old for the shot counter', async () => {
+    screen = fakeWifiScreen('1.4.0')
+    setFlashDriver(screen.driver)
+    await mount()
+    await click(button(FLASH_COPY.sendWifi))
+    await settle(80)
+    expect(screen.last()).toBeNull()
+    expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/player \(1\.4\.0\) is too old for the shot counter: it needs 1\.7\.0/)
   })
 })

@@ -433,16 +433,6 @@ function SmallScreen({ id, size, onSignSize }: { id: SlideId; size: Size; onSign
   )
 }
 
-/** A wide pixel-art scene, drawn a frame at a time, as wide as the card. */
-function PixelScene({ width, height, frame, label }: { width: number; height: number; frame: (tMs: number, out: Uint8ClampedArray<ArrayBuffer>) => unknown; label: string }) {
-  const ref = useScreenCanvas((ctx, t, image) => {
-    image.current ??= new ImageData(width, height)
-    frame(t, image.current.data)
-    ctx.putImageData(image.current, 0, 0)
-  }, 50)
-  return <canvas ref={ref} className="home-thumb__scene" width={width} height={height} role="img" aria-label={label} />
-}
-
 /** What the card's page puts on the screen, playing while the card is in view. */
 function CardPreview({ shows, turn }: { shows: SlideId; turn: number }) {
   const [ref, seen] = useOnScreen<HTMLSpanElement>()
@@ -545,7 +535,9 @@ export default function HomePage() {
         <section className="home-section" aria-labelledby="home-what">
           <div className="home-section__head">
             <h2 id="home-what">What goes on it</h2>
-            <span className="home-section__meta">{CARDS.length} things · show / play / link</span>
+            <span className="home-section__meta">
+              {CARDS.length} things · {[...new Set(CARDS.map((card) => card.tag.toLowerCase()))].join(' / ')}
+            </span>
           </div>
           <ul className="home-cards">
             {CARDS.map((card) => (

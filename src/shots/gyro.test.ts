@@ -5,13 +5,14 @@
  * it says is lower for each way the screen can stand. Skipped where there is no C compiler.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 const firmware = join(process.cwd(), 'firmware')
-const hasCompiler = spawnSync('cc', ['--version']).status === 0
+// The firmware's C lives in the website repo (kybernetics); this app repo has no firmware/.
+const hasCompiler = spawnSync('cc', ['--version']).status === 0 && existsSync(join(process.cwd(), 'firmware', 'main'))
 const host = join(mkdtempSync(join(tmpdir(), 'esper-imu-')), 'imu_host')
 
 beforeAll(() => {
