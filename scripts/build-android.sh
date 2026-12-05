@@ -5,12 +5,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-export PATH="$HOME/.cargo/bin:$PATH"   # rustup's cargo, which reads rust-toolchain.toml
-# Vite 8 and Vitest 5 need Node 22 or newer; use Homebrew's if the default one is older.
-if [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 22 ] && [ -x /opt/homebrew/bin/node ]; then
-  export PATH="/opt/homebrew/bin:$PATH"
+# Vite 8 and Vitest 5 need Node 22 or newer; use Homebrew's if the default one is older. Its own
+# folder, not /opt/homebrew/bin, so Homebrew's Rust (if any) doesn't come along.
+if [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 22 ] && [ -x /opt/homebrew/opt/node/bin/node ]; then
+  export PATH="/opt/homebrew/opt/node/bin:$PATH"
 fi
-echo "Node $(node -v)"
+export PATH="$HOME/.cargo/bin:$PATH"   # rustup's cargo, which reads rust-toolchain.toml
+echo "Node $(node -v), $(rustc --version)"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export NDK_HOME="${NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
 export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 21)}"

@@ -37,11 +37,15 @@ fn log_line(level: String, text: String) {
     }
 }
 
-/// The opt-in smoke test's plan (src/native/autotest.ts), from the ESPER_AUTOTEST environment
-/// variable. Android passes it as an intent extra instead.
+/// The opt-in smoke test's plan (src/native/autotest.ts): `--autotest '<json>'` on the command line
+/// (`xcrun simctl launch booted io.github.kybernetics --autotest '{…}'` on the iPhone Simulator),
+/// or the ESPER_AUTOTEST environment variable. Android passes it as an intent extra instead.
 #[tauri::command]
 fn autotest_plan() -> Option<String> {
-    std::env::var("ESPER_AUTOTEST").ok().filter(|plan| !plan.trim().is_empty())
+    let mut args = std::env::args().skip_while(|arg| arg != "--autotest").skip(1);
+    args.next()
+        .or_else(|| std::env::var("ESPER_AUTOTEST").ok())
+        .filter(|plan| !plan.trim().is_empty())
 }
 
 /// Lets the smoke test close the app when it is done.

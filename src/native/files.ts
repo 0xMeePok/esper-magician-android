@@ -28,11 +28,11 @@ export async function copyText(text: string, what: string): Promise<string> {
 
 export type Exported = { path: string; message: string }
 
-/** "esper-screen-log-2026-11-27-1830.txt" */
+/** "kybernetics-screen-log-2026-11-27-183005.txt" */
 export function exportName(what: string, now = new Date()): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  return `esper-${what}-${stamp}.txt`
+  return `kybernetics-${what}-${stamp}.txt`
 }
 
 /** Saves text to Downloads (Android: through MediaStore; iOS: the app's folder in Files). */

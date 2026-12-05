@@ -5,15 +5,16 @@ import ThemeToggle from './ThemeToggle.tsx'
 const COPY: Record<PageId, { tagline: string; subtitle: string }> = {
   home: {
     tagline: 'Make this keychain an accessory that benefits, aids and adds fun.',
-    subtitle: 'Pictures, a clock, signs, games and more on a little screen.',
+    subtitle: 'Pictures, signs, games and more on a little screen.',
   },
   pictures: {
     tagline: 'See how your own pictures and GIFs will look on your screen.',
     subtitle: 'Upload one, crop it to fit your screen, then put it on with one click.',
   },
   screens: {
-    tagline: 'Ready-made screens: a clock, or a callout with your name.',
-    subtitle: 'Pick one, fill it in, then put it on your screen with one click.',
+    // The website also offers its digital clock here; the app leaves it out (examples.ts).
+    tagline: 'A ready-made screen: a callout with your name.',
+    subtitle: 'Fill it in, then put it on your screen with one click.',
   },
   text: {
     tagline: 'Make a sign: scrolling, neon or LED text, with pictures if you like.',

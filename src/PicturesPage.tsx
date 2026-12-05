@@ -29,8 +29,9 @@ import { mediaBudget } from './flashLayout.ts'
 import { useScreenContent } from './useScreenContent.ts'
 
 /**
- * Pictures (your own uploads, cropped and compressed) or Screens (the ready-made clock and
- * callout): previewed on the screen and sent to it the same way, each on its own page.
+ * Pictures (your own uploads, cropped and compressed) or Screens (the ready-made callout; the
+ * website's clock is left out, see examples.ts): previewed on the screen and sent to it the same
+ * way, each on its own page.
  */
 export default function PicturesPage({ page = 'pictures' }: { page?: 'pictures' | 'screens' }) {
   const screens = page === 'screens'

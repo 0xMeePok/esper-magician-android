@@ -62,7 +62,7 @@ MEDIA_PARTITION = 0x230000  # 2,240 KB, like firmware/partitions.media.csv
 HEADER_BYTES = 4096
 LOG_BYTES = 8192  # logbuf.c keeps the last 8 KB
 SETUP_IP = "192.168.4.1"
-SITE = "https://esper-magician.vercel.app"
+SITE = "https://kybernetics.vercel.app"
 
 BOARDS = {
     "devkit-30": ("1.9-inch ST7789 on an ESP32 DevKit 30-pin", 17, 16),
@@ -467,7 +467,7 @@ def allowed_origin(origin: str) -> bool:
     """Same as allowed_origin() in web.c."""
     if origin == SITE:
         return True
-    prefix, suffix = "https://esper-magician-", ".vercel.app"
+    prefix, suffix = "https://kybernetics-", ".vercel.app"
     if origin.startswith(prefix) and origin.endswith(suffix) and len(origin) > len(prefix) + len(suffix):
         middle = origin[len(prefix) : -len(suffix)]
         return all(c.islower() or c.isdigit() or c == "-" for c in middle)
