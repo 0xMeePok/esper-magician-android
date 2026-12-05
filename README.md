@@ -155,6 +155,8 @@ above. `src/` is the same in `kybernetics-ios`: keep the two in step.
 
 ## Build it yourself
 
+These steps are for a Mac. On Windows, see [WINDOWS.md](WINDOWS.md).
+
 You need:
 
 - **Android Studio** (for the SDK), plus the **NDK**: in Android Studio, **Settings → Languages
