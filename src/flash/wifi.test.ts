@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearAppLog, formatAppLog } from '../native/appLog.ts'
 import { problemWords, scanNetworks, sendWifiDetails, setupBase, setupStatus } from './setup.ts'
-import { findScreen, readLog, screenAddress, sendToScreen, WifiError } from './wifi.ts'
+import { packMediaImage } from './mediaImage.ts'
+import { checkPlayer, findScreen, olderVersion, readLog, screenAddress, sendToScreen, WifiError } from './wifi.ts'
 
 // Outside the app (as here) requests go through fetch, so these stub fetch. In the app the same
 // calls go through Rust (src-tauri/src/http.rs).
@@ -163,5 +164,32 @@ describe('Wi-Fi setup from the hotspot', () => {
     expect(problemWords('network not found (out of range, or 5 GHz only)', 'Home')).toMatch(/2\.4 GHz/)
     expect(problemWords("the router didn't answer", 'Home')).toMatch(/didn’t answer/)
     expect(problemWords('disconnected', 'Home')).toMatch(/couldn’t join Home \(disconnected\)/)
+  })
+})
+
+describe('which player each kind needs', () => {
+  const image = (kind: Parameters<typeof packMediaImage>[0]) => packMediaImage(kind, new Uint8Array([1, 2, 3]), SCREEN)
+
+  it('compares versions number by number', () => {
+    expect(olderVersion('1.4.0', '1.6.0')).toBe(true)
+    expect(olderVersion('1.10.0', '1.9.0')).toBe(false)
+    expect(olderVersion('1.23.0', '1.23.0')).toBe(false)
+  })
+
+  it('lets pictures go to any player, and stops newer kinds at an older one before sending', () => {
+    expect(() => checkPlayer(image('jpeg'), '1.4.0')).not.toThrow()
+    expect(() => checkPlayer(image('gif'), '1.4.0')).not.toThrow()
+    expect(() => checkPlayer(image('scene'), '1.5.0')).toThrow(/too old for text designs: it needs 1\.6\.0/)
+    expect(() => checkPlayer(image('shots'), '1.6.1')).toThrow(/needs 1\.7\.0/)
+    expect(() => checkPlayer(image('guess'), '1.12.0')).toThrow(/Forehead: it needs 1\.13\.0/)
+    expect(() => checkPlayer(image('bottle'), '1.16.0')).toThrow(/Spin the Bottle: it needs 1\.17\.0/)
+    expect(() => checkPlayer(image('bottle'), '1.23.0')).not.toThrow()
+  })
+
+  it('checks the player before posting anything', async () => {
+    const fetch = vi.fn(async (url: string) => (url.endsWith('info') ? json({ screen: SCREEN, version: '1.4.0' }) : json({ ok: true })))
+    vi.stubGlobal('fetch', fetch)
+    await expect(sendToScreen(DEVICE, image('shots'), SCREEN)).rejects.toThrow(/too old for the shot counter/)
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['http://192.168.0.16/info'])
   })
 })

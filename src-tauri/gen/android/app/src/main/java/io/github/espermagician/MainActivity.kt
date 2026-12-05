@@ -228,12 +228,12 @@ class MainActivity : TauriActivity() {
         val values = ContentValues().apply {
           put(MediaStore.Downloads.DISPLAY_NAME, safe)
           put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/ESPER Magician")
+          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Kybernetics")
         }
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
           ?: throw IllegalStateException("Android didn't give a place to save it")
         contentResolver.openOutputStream(uri).use { out -> out!!.write(text.toByteArray()) }
-        ok().put("path", "Download/ESPER Magician/$safe").toString()
+        ok().put("path", "Download/Kybernetics/$safe").toString()
       } else {
         val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
         val file = File(dir, safe)
@@ -247,7 +247,7 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun copyText(text: String): String = try {
       runOnUiThread {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ESPER Magician", text))
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Kybernetics", text))
       }
       ok().toString()
     } catch (error: Throwable) {

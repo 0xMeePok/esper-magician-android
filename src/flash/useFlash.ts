@@ -6,18 +6,23 @@ import { prepareDeviceAsset, type FlashSource } from './deviceAsset.ts'
 import { deviceFromUrls, readKnownDevice, saveKnownDevice, type KnownDevice } from './deviceStore.ts'
 import { packMediaImage, readMediaHeader } from './mediaImage.ts'
 import { readOnScreen, reconcileOnScreen, saveOnScreen, type OnScreen } from './onScreen.ts'
+import { forgetSavedScreen, nameFor, rememberScreen, sendTargets } from './screens.ts'
 import { LineBuffer, MAX_LOG_LINES, reportedPicture, type Expected, type LogLine } from './serialLog.ts'
 import { findScreen, readLog, screenAddress, sendToScreen, WifiError, type ScreenInfo } from './wifi.ts'
 
 /**
  * Sending to the screen and reading its log, all over Wi-Fi. The website's USB route (esptool-js,
- * Improv Serial, the serial log and the board picker) isn't in the app at all.
+ * Improv Serial, the serial log, the board picker, live USB commands) and its Link route (several
+ * boards by radio through one plugged in over USB) aren't in the app at all. Sending to several
+ * screens goes to each on the Wi-Fi in turn instead (src/flash/screens.ts).
  */
 export type FlashState =
   | { phase: 'idle' }
   | { phase: 'preparing' }
-  | { phase: 'sending'; fraction: number }
-  | { phase: 'done'; to: string }
+  /** `index` of `count` screens, going to `to` now. */
+  | { phase: 'sending'; fraction: number; to: string; index: number; count: number }
+  /** `to`: the screens that took it; `failed`: the ones that didn't, and why. */
+  | { phase: 'done'; to: string[]; failed: Array<{ name: string; why: string }> }
   | { phase: 'error'; problem: FlashProblem; detail?: string }
 
 /** The pieces that talk to the outside world, swappable in tests. */
@@ -65,9 +70,13 @@ type Options = {
   source: () => Promise<FlashSource>
   /** Which item that is, to mark it "On the screen" once it gets there. */
   identity: () => { item: string; version: string } | null
+  /** The backlight while it shows, in percent; left out, it's up to what is sent. */
+  brightness?: number
+  /** False on pages that show no log, so they don't read one. */
+  readsLog?: boolean
 }
 
-export function useFlash({ screen, budget, source, identity }: Options) {
+export function useFlash({ screen, budget, source, identity, brightness, readsLog = true }: Options) {
   const [state, setState] = useState<FlashState>({ phase: 'idle' })
   const [device, setDevice] = useState<KnownDevice | null>(() => readKnownDevice())
   const [info, setInfo] = useState<ScreenInfo | null>(null)
@@ -77,9 +86,9 @@ export function useFlash({ screen, budget, source, identity }: Options) {
   const [wifiLog, setWifiLog] = useState<WifiLogState>('off')
   const [lastHeard, setLastHeard] = useState<number | null>(null)
   const wifiLogRun = useRef(0) // bumped to stop the current reading loop
-  const paused = useRef(false) // while a picture is on its way: the screen serves one request at a time
+  const paused = useRef(false) // while it is on its way: the screen serves one request at a time
   const [onScreen, setOnScreenState] = useState<OnScreen | null>(() => readOnScreen())
-  /** The picture being sent, until it is on the screen. */
+  /** What is being sent, until it is on the screen. */
   const pending = useRef<OnScreen | null>(null)
   const running = useRef(false)
 
@@ -92,7 +101,7 @@ export function useFlash({ screen, budget, source, identity }: Options) {
     setOnScreenState(value)
   }, [])
 
-  // The screen's own log has the final say: it reports the CRC of the picture it stored.
+  // The screen's own log has the final say: it reports the CRC of what it stored.
   useEffect(() => {
     const reported = reportedPicture(log)
     if (!reported) return
@@ -157,41 +166,38 @@ export function useFlash({ screen, budget, source, identity }: Options) {
     [addLog],
   )
 
-  // Reads the log of the screen this app already knows from the start, and stops when the app goes.
+  // Reads the log of the screen this app already knows from the start, and stops when the page goes.
   useEffect(() => {
     const known = readKnownDevice()
-    if (known) startWifiLog(known)
+    if (known && readsLog) startWifiLog(known)
     return () => {
       wifiLogRun.current++
     }
-  }, [startWifiLog])
+  }, [startWifiLog, readsLog])
 
-  /** The screen accepted the picture, so its CRC matched. */
+  /** The screen accepted it, so its CRC matched. */
   function markSent() {
     if (pending.current) setOnScreen(pending.current)
   }
 
-  const fail = useCallback((error: unknown) => {
-    setState({ phase: 'error', ...problemFor(error) })
-  }, [])
-
   const remember = useCallback(
-    (urls: string[]) => {
-      const found = deviceFromUrls(urls)
-      if (found) {
-        saveKnownDevice(found)
-        setDevice(found)
-        addAppLog('app', `Wi-Fi sends go to ${found.url}${found.localUrl && found.localUrl !== found.url ? ` (also ${found.localUrl})` : ''}`)
-        startWifiLog(found)
+    (urls: string[], found?: ScreenInfo) => {
+      const known = deviceFromUrls(urls)
+      if (known) {
+        saveKnownDevice(known)
+        setDevice(known)
+        rememberScreen(known, found?.hostname ?? nameFor(known))
+        addAppLog('app', `sends go to ${known.url}${known.localUrl && known.localUrl !== known.url ? ` (also ${known.localUrl})` : ''}`)
+        if (readsLog) startWifiLog(known)
       }
-      return found
+      return known
     },
-    [startWifiLog],
+    [startWifiLog, readsLog],
   )
 
   async function prepareImage(): Promise<Uint8Array> {
     const asset = await activeDriver.prepareDeviceAsset(await source(), screen, budget)
-    const image = packMediaImage(asset.kind, asset.bytes, screen)
+    const image = packMediaImage(asset.kind, asset.bytes, screen, brightness)
     const header = readMediaHeader(image)
     if (header) {
       setExpected({ crc32: header.crc32, length: header.length })
@@ -199,32 +205,52 @@ export function useFlash({ screen, budget, source, identity }: Options) {
       pending.current = { item: which?.item ?? null, version: which?.version ?? '', crc32: header.crc32, length: header.length }
       addAppLog(
         'app',
-        `made a ${asset.kind.toUpperCase()} for the screen: ${asset.bytes.length} bytes${asset.strength ? ` (${asset.strength} compression)` : ''}, CRC 0x${header.crc32.toString(16).padStart(8, '0')}`,
+        `made ${header.kind} for the screen: ${asset.bytes.length} bytes${asset.strength ? ` (${asset.strength} compression)` : ''}` +
+          `${brightness !== undefined ? `, brightness ${brightness}%` : ''}, CRC 0x${header.crc32.toString(16).padStart(8, '0')}`,
       )
     }
     return image
   }
 
-  /** Sends straight to the screen on the Wi-Fi. */
+  /** Sends to each screen it goes to, the one whose log is read first. */
   async function sendWirelessly(known: KnownDevice) {
+    const targets = sendTargets(known)
     setState({ phase: 'preparing' })
+    let image: Uint8Array
     try {
-      const image = await prepareImage()
-      setState({ phase: 'sending', fraction: 0 })
-      paused.current = true
-      const sent = await activeDriver.sendToScreen(known, image, screen, (fraction) => setState({ phase: 'sending', fraction }))
-      markSent()
-      setInfo(sent.info)
-      setState({ phase: 'done', to: sent.base })
-      addAppLog('app', `the screen took the picture (its CRC matched): ${image.length} bytes to ${sent.base}`)
+      image = await prepareImage()
     } catch (error) {
-      fail(error)
-      addAppLog('app', `sending failed: ${error instanceof Error ? error.message : String(error)}`, 'error')
-    } finally {
-      paused.current = false
+      setState({ phase: 'error', ...problemFor(error) })
+      addAppLog('app', `couldn't make it: ${error instanceof Error ? error.message : String(error)}`, 'error')
+      return
     }
-    // Show what the screen says about it.
-    if (wifiLogRun.current === 0 || wifiLog === 'off') startWifiLog(known)
+    const sent: string[] = []
+    const failed: Array<{ name: string; why: string }> = []
+    let firstError: unknown = null
+    paused.current = true
+    for (const [index, target] of targets.entries()) {
+      const name = target.name
+      try {
+        setState({ phase: 'sending', fraction: 0, to: name, index, count: targets.length })
+        const done = await activeDriver.sendToScreen(target, image, screen, (fraction) =>
+          setState({ phase: 'sending', fraction, to: name, index, count: targets.length }),
+        )
+        sent.push(name)
+        if (target.url === known.url) {
+          markSent()
+          setInfo(done.info)
+        }
+        addAppLog('app', `${name} took it (its CRC matched): ${image.length} bytes to ${done.base}`)
+      } catch (error) {
+        firstError ??= error
+        failed.push({ name, why: error instanceof Error ? error.message : String(error) })
+        addAppLog('app', `sending to ${name} failed: ${error instanceof Error ? error.message : String(error)}`, 'error')
+      }
+    }
+    paused.current = false
+    if (sent.length) setState({ phase: 'done', to: sent, failed })
+    else setState({ phase: 'error', ...problemFor(firstError) })
+    if (readsLog && wifiLog === 'off') startWifiLog(known)
   }
 
   function run(task: () => Promise<void>) {
@@ -251,7 +277,7 @@ export function useFlash({ screen, budget, source, identity }: Options) {
     try {
       const found = await activeDriver.findScreen(url, screen)
       setInfo(found.info)
-      remember([found.url, ...(found.localUrl ? [found.localUrl] : [])])
+      remember([found.url, ...(found.localUrl ? [found.localUrl] : [])], found.info)
       setConnect({ status: 'idle' })
     } catch (error) {
       const problem = error instanceof WifiError && error.problem === 'other-screen' ? 'other-screen' : 'unreachable'
@@ -283,8 +309,10 @@ export function useFlash({ screen, budget, source, identity }: Options) {
 
   /** Forgets the screen, to connect to another. */
   function forgetScreen() {
+    const known = readKnownDevice()
     stopWifiLog()
     saveKnownDevice(null)
+    if (known) forgetSavedScreen(known.url)
     setDevice(null)
     setInfo(null)
     setConnect({ status: 'idle' })
@@ -317,7 +345,7 @@ export function useFlash({ screen, budget, source, identity }: Options) {
     /** Sends over Wi-Fi go to the screen at these addresses (found, set up, or from its log). */
     useScreen: (url: string, localUrl: string | null, found?: ScreenInfo) => {
       if (found) setInfo(found)
-      remember([url, ...(localUrl ? [localUrl] : [])])
+      remember([url, ...(localUrl ? [localUrl] : [])], found)
     },
   }
 }

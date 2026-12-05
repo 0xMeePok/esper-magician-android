@@ -1,28 +1,28 @@
-# Testing ESPER Magician for Android
+# Testing Kybernetics for Android
 
 This walks you through testing every feature of the app on your Mac, in the **Android
 Emulator** that comes with Android Studio, against a **mock screen** that runs on your Mac,
 and then with your real screen and a real phone.
 
 Your screen's display is dark, so don't judge by the glass. Judge by what the app shows: the
-screen's answers (`/info`), its log, the CRC check, and the **Checks** tab ("What your screen
-would show"). The mock screen also saves every picture it receives so you can look at it.
+screen's answers (`/info`), its log, the CRC check, and **What the screen reported** under
+link → logs. The mock screen also saves every picture it receives so you can look at it.
 
 ## What you need
 
 - This Mac, with **Android Studio** (you have it, in Applications).
-- The app: `builds/ESPER-Magician-0.1.0-android.apk` in this repo, or the same file from the
+- The app: `builds/Kybernetics-0.2.0-android.apk` in this repo, or the same file from the
   repo's **Releases** page on GitHub. Its SHA-256 is in the `.sha256` file next to it.
 - Python 3, for the mock screen (macOS has it).
 - This repo on your Mac: `~/Desktop/Repos/esper-magician-android`.
 
-Two Terminal shortcuts used below (paste each into Terminal once per window):
+One Terminal shortcut used below (paste it into each new Terminal window once):
 
 ```bash
 export PATH="$HOME/Library/Android/sdk/platform-tools:$HOME/Library/Android/sdk/emulator:$PATH"
 ```
 
-## 1. Start the mock screen
+## 1. Start the mock screens
 
 1. Open **Terminal** and run:
 
@@ -34,9 +34,9 @@ export PATH="$HOME/Library/Android/sdk/platform-tools:$HOME/Library/Android/sdk/
    python3 tools/mock-screen/mock_screen.py
    ```
 
-   It answers like a real screen on port 80 and prints its addresses. Inside the Android
-   Emulator your Mac is always **`10.0.2.2`**, so that is the mock's address there. Leave the
-   window open (it shows every request); **Ctrl+C** stops it.
+   It answers like a screen running player **1.23.0 built with Wi-Fi** on port 80, and prints
+   its addresses. Inside the Android Emulator your Mac is always **`10.0.2.2`**, so that is the
+   mock's address there. Leave the window open (it shows every request); **Ctrl+C** stops it.
 
 2. For the Wi-Fi set-up tests, start a second mock in set-up mode in a **new Terminal window**
    (port 8081):
@@ -46,12 +46,20 @@ export PATH="$HOME/Library/Android/sdk/platform-tools:$HOME/Library/Android/sdk/
    ```
 
    Its made-up networks: **HomeWiFi** (password `esper1234`), **CoffeeShop** (open),
-   **Neighbour**, **Silent** (never answers) and **FarAway** (out of range).
+   **Neighbour**, **Silent** (never answers) and **FarAway** (out of range). Once it has joined
+   a network it stays joined: press Ctrl+C and start it again to repeat the set-up tests.
 
-Extras (in a third window): see the last picture at `http://127.0.0.1/mock` in a browser on the
-Mac; make the next send fail with `curl "http://127.0.0.1/mock/fail?next=crc"` (or `size`,
-`drop`, `busy`); slow sends down by starting the mock with `--kbps 40`;
-`python3 tools/mock-screen/mock_screen.py --help` for the rest.
+3. For the old-player and several-screens tests, a third mock that plays your real screen's
+   player, **1.4.0**, in another window (port 8082):
+
+   ```bash
+   cd ~/Desktop/Repos/esper-magician-android && python3 tools/mock-screen/mock_screen.py --player 1.4.0 --port 8082 --code c0ffee --no-mdns
+   ```
+
+Extras: see the last picture at `http://127.0.0.1/mock` in a browser on the Mac; make the next
+send fail with `curl "http://127.0.0.1/mock/fail?next=crc"` (or `size`, `drop`, `busy`); slow
+sends down by starting the mock with `--kbps 40`; `python3 tools/mock-screen/mock_screen.py --help`
+for the rest.
 
 ## 2. Start an emulator and install the app
 
@@ -70,91 +78,132 @@ Apple Silicon Mac needs).
    From Terminal instead: `emulator -avd Medium_Phone_API_36`
 
 3. Install the app, either way:
-   - **Drag** `ESPER-Magician-0.1.0-android.apk` from Finder onto the emulator's screen. It
-     says "Installing APK…".
+   - **Drag** `Kybernetics-0.2.0-android.apk` from Finder onto the emulator's screen. It says
+     "Installing APK…".
    - Or in Terminal:
 
      ```bash
-     adb install -r ~/Desktop/Repos/esper-magician-android/builds/ESPER-Magician-0.1.0-android.apk
+     adb install -r ~/Desktop/Repos/esper-magician-android/builds/Kybernetics-0.2.0-android.apk
      ```
 
+   If ESPER Magician 0.1.0 is installed, this replaces it and keeps your uploads.
+
 4. Open the app list (swipe up from the bottom of the emulator's screen) and tap
-   **ESPER Magician**.
+   **Kybernetics** (the red star on graph paper).
 
 Installing with drag-and-drop or `adb` doesn't show Android's "unknown apps" warning; a real
 phone does (see part 5).
 
 ## 3. Feature checklist (in the emulator)
 
-The **logs are always on screen** at the bottom, with tabs **Screen log**, **Checks** and **App
-log**. The top part has tabs **Screen**, **Wi-Fi setup** and **Picture**.
+The dock at the bottom has **index**, **show**, **play** and **link**. Each page has its own
+tabs under the title (for example link has **screen**, **setup** and **logs**).
 
-**Finding the screen (Screen tab)**
+**The design (index)**
 
-- [ ] The top bar says `0.1.0 · Android · Wi-Fi only`.
-- [ ] **App log** starts with the network: Wi-Fi is up, "requests go over Wi-Fi", and
-      "multicast lock held (for mDNS)".
+- [ ] The home page looks like <https://kybernetics.vercel.app> on a phone: KYBERNETICS with the
+      red star, the keychain, the slides (pause, pictures, text, callout, shots, forehead,
+      bottle) and the cards below.
+- [ ] **Dark mode** switches the whole app to dark and back, and stays after you reopen it.
+- [ ] The dock takes you to each section, and Android's back gesture goes back a page.
+
+**Finding the screen (link → screen)**
+
 - [ ] **Screens on this network** lists `ESPER screen (mock)` · `esper-4d4f43.local` · your
-      Mac's address, with a ✓ (checked with `GET /info`); printers and other `_http._tcp`
-      devices appear under "Not screens". (In my test, the Android 16 emulator on this Mac did
-      see Bonjour from the Wi-Fi. If yours lists nothing, type the address as below.)
-- [ ] **Use this screen** on the mock: the top bar shows its address and "reading its log".
-- [ ] Type `10.0.2.2` into **Your screen on Wi-Fi** and tap **Connect**. It asks `GET /info`
-      first, then shows the firmware, name (`esper-4d4f43`), size and picture space, and the top
-      bar says "reading its log".
+      Mac's address, with a ✓ and "ESPER player 1.23.0, 170×320" (checked with `GET /info`).
+      Printers and other `_http._tcp` devices appear under "Not screens". (The Android 16
+      emulator on this Mac does see Bonjour from your Wi-Fi. If yours lists nothing, type the
+      address as below.)
+- [ ] **Use this screen** on the mock: **Your screen on Wi-Fi** says "Sends go to
+      http://…/".
+- [ ] **Forget**, then type `10.0.2.2` into **Your screen on Wi-Fi** and tap **Connect**. It
+      asks `GET /info` first, then shows the player, name (`esper-4d4f43`), size and picture
+      space.
 - [ ] **Forget**, then try `http://10.0.2.2/` and
-      `https://esper-magician.vercel.app/?screen=http%3A%2F%2F10.0.2.2%2F` (a `?screen=` link).
-- [ ] `ESPER-4D4F43` and `esper-4d4f43.local` work too when Bonjour does (the App log shows
-      `via 192.168.0.10 (found by discovery)`). Where Bonjour is blocked, the error says it couldn't
-      find that name.
+      `https://kybernetics.vercel.app/?screen=http%3A%2F%2F10.0.2.2%2F` (a `?screen=` link).
+- [ ] `ESPER-4D4F43` and `esper-4d4f43.local` work too when Bonjour does (the App log says it
+      was found by discovery).
 - [ ] `10.0.2.99` (nothing there): it says it couldn't reach a screen, and why.
+- [ ] Connect to `10.0.2.2:8082` as well (the 1.4.0 mock), then use `10.0.2.2` again.
+      **Screens you've used** lists both, `esper-4d4f43` and `esper-c0ffee`.
 
-**Pictures (Picture tab)**
+**Pictures (show → Pictures)**
 
-- [ ] Each example previews on the 170×320 screen; **Digital clock** can't be sent.
-- [ ] **Upload a picture or animation** opens Android's picker. Drag a few pictures and a GIF
-      onto the emulator first (they land in Downloads). Each appears under **My uploads** and
-      stays after you close and reopen the app.
-- [ ] **Crop**: rotate, crop, **Apply**.
-- [ ] A big picture (over 2.18 MB) shows the compression panel: **Light / Balanced / Strong**,
-      **Show original**.
+- [ ] **Upload a picture or GIF** opens Android's picker. Drag a few pictures and a GIF onto the
+      emulator first (they land in Downloads). Each appears under **My uploads** and stays after
+      you close and reopen the app.
+- [ ] **Crop**: turn, crop, **Apply**.
+- [ ] A big picture (over 2.18 MB) shows the compression choices: **Light / Balanced /
+      Strong**, **Show original**.
 - [ ] The picked item has a yellow **Selected** badge.
-- [ ] **Send over Wi-Fi**: "Getting your picture ready…", a progress bar, then "Done … the
-      screen checked its CRC". The badge turns to **On the screen**. The mock's window shows
-      `POST /media` and `… CRC 0x… OK`; `http://127.0.0.1/mock` on the Mac shows the picture.
+- [ ] Set **Brightness** to about 60%, then **Send over Wi-Fi**: "Getting it ready…", a progress
+      bar, then "Done. Your screen is showing it now." and "Sent over Wi-Fi; the screen checked
+      its CRC". The badge turns to **On the screen**. The mock's window shows `POST /media` and
+      `… CRC 0x… OK`; `http://127.0.0.1/mock` on the Mac shows the picture.
 - [ ] Send a GIF too.
 
-**What the screen reports (Checks tab)**
+**The callout (show → Screens)**
 
-- [ ] "On Wi-Fi HomeWiFi · signal strong (-48 dBm)" and the address.
-- [ ] Player started, Built for the devkit-30 board, Picture matches what this app sent,
-      Picture sent to the screen over SPI, Backlight pin set high, Should be showing the
-      picture: all ✓.
+- [ ] Only **Callout** is listed (the website's digital clock needs USB for its time, so the
+      app leaves it out). Type a name and description: the preview follows as you type. Send it.
 
-**Logs**
+**Text (show → Text)**
 
-- [ ] **Screen log** updates every second; **Everything** / **Wi-Fi lines**; **Stop** /
+- [ ] Pick or make a design, then send it. The mock's window shows `Text design, … bytes, CRC
+      0x… OK`.
+
+**Games (play → Shots, Forehead, Bottle)**
+
+- [ ] **Shots:** send the counter. The page follows the count from the screen's log.
+- [ ] **Forehead:** pick a deck, send it.
+- [ ] **Bottle:** send it.
+- [ ] Each send ends with "Done" and the mock prints the kind it stored (Shot counter,
+      Forehead, Spin the Bottle).
+
+**An old player (your real screen's 1.4.0)**
+
+- [ ] On link → screen, **Use this screen** on `esper-c0ffee` (`10.0.2.2:8082`).
+- [ ] Pictures, a GIF and the callout send as before.
+- [ ] Text, Shots, Forehead and Bottle say "Your screen's player (1.4.0) is too old for …: it
+      needs … or newer, built with Wi-Fi on", and nothing is sent.
+- [ ] Use `esper-4d4f43` again before the next part.
+
+**Several screens at once**
+
+- [ ] On show → Pictures, **Send to** lists both screens. Tick both: the button reads **Send to
+      2 screens**. Send: "Done. esper-4d4f43, esper-c0ffee are showing it now." Both mocks'
+      windows show the picture arriving.
+- [ ] On show → Text with both ticked: it goes to `esper-4d4f43`, and the result names
+      `esper-c0ffee` with the "too old" reason.
+
+**Logs (link → logs)**
+
+- [ ] **Your screen's log** updates every second; **Everything** / **Wi-Fi lines**; **Stop** /
       **Start reading**.
-- [ ] **App log**: every request with status, size and time; filters; **Hide /log reads**.
-- [ ] **Copy**, **Export** ("Saved to Download/ESPER Magician/…"; check it in the Files app)
-      and **Share** (Android's share sheet) on both logs.
+- [ ] **What the screen reported**: "Player started", "Built for the devkit-30 board",
+      "Picture matches what this app sent", and the rest from the mock's log lines.
+- [ ] **App log**: every request with status, size and time; the filters.
+- [ ] **Copy**, **Export** ("Saved to Download/Kybernetics/…"; check it in the Files app) and
+      **Share** (Android's share sheet) on both logs.
 
 **When things go wrong**
 
-- [ ] `curl "http://127.0.0.1/mock/fail?next=crc"` on the Mac, then send: "The picture
-      arrived damaged. Try again." and the badge stays **Selected**. Try `size`, `drop`, `busy`.
-- [ ] Stop the mock: after three misses the log says it isn't answering and keeps trying every
-      5 seconds. Start it again: reading carries on, with a note that the screen restarted.
+- [ ] `curl "http://127.0.0.1/mock/fail?next=crc"` on the Mac, then send a picture: "The
+      picture arrived damaged. Try again.", and the badge stays **Selected**. Try `size`, `drop`,
+      `busy`.
+- [ ] Stop the first mock (Ctrl+C): after three misses the log says it isn't answering and keeps
+      trying every 5 seconds. Start it again: reading carries on, with a note that the screen
+      restarted.
 
-**Wi-Fi setup (Wi-Fi setup tab), with the second mock**
+**Wi-Fi setup (link → setup), with the set-up mock**
 
 - [ ] Set **Screen's set-up address** to `10.0.2.2:8081`.
 - [ ] **Check set-up mode** → "ESPER-5E7A90 is in set-up mode."
 - [ ] **Find networks** → HomeWiFi 🔒, CoffeeShop (open), Neighbour, Silent, FarAway.
-- [ ] HomeWiFi with a wrong password → "The password for HomeWiFi was wrong…"; FarAway →
-      "can't see FarAway"; Silent → "didn't answer".
-- [ ] HomeWiFi with `esper1234` → "Your screen is on HomeWiFi at http://…:8081/", and Wi-Fi
-      sends now go there.
+- [ ] HomeWiFi with a wrong password → the password was wrong; FarAway → it can't see FarAway;
+      Silent → it didn't answer.
+- [ ] HomeWiFi with `esper1234` → "Your screen is on HomeWiFi at http://…:8081/", and sends now
+      go there.
 - [ ] **Open Wi-Fi settings** opens Android's Wi-Fi settings.
 - [ ] **Allow "Nearby Wi-Fi devices"** shows Android's permission question (Android 13+). The
       app doesn't need it yet.
@@ -168,28 +217,35 @@ adb logcat | grep -E "esper_magician|EsperAndroid"
 
 Every request appears there as `esper_magician_lib::http: [http] GET http://10.0.2.2/log?since=… -> 200 (…)`,
 with Bonjour (`esper_magician_lib::discovery`), the network events (`EsperAndroid`) and the App
-log's lines (`[app]`).
+log's lines (`[app]`). (The app's inside names still say esper_magician; only the visible name
+changed.)
 
 **Automatic smoke test (optional)**
 
-With both mocks running, this makes the app press its own buttons and report in the App log:
+With the first two mocks running (restart the set-up mock first if it has already joined), this
+makes the app press its own buttons and report:
 
 ```bash
-adb shell am start -S -n io.github.espermagician/.MainActivity --es autotest '{"screen":"10.0.2.2","send":["photo-frame","animation-loop","info-card","upload"],"setup":"10.0.2.2:8081"}'
+adb shell am start -S -n io.github.espermagician/.MainActivity --es autotest '{"discovery":8,"screen":"10.0.2.2","send":["callout","upload","gif","text","shots","forehead","bottle"],"brightness":60,"setup":"10.0.2.2:8081","exportLogs":true}'
 ```
 
-Then `adb logcat -d | grep autotest`. It ends with `autotest: finished with 0 problems`.
+Then `adb logcat -d | grep autotest`. Each send says "the screen's log reports the same CRC",
+and it ends with `autotest: finished with 0 problems`. With `"screen":"10.0.2.2:8082"` instead,
+text, shots, forehead and bottle report the "too old" message: that is the right answer for a
+1.4.0 player.
 
 ## 4. Test with your real screen
 
-Your test screen is `esper-49f5c0` (`ESPER-49F5C0`), at `192.168.0.16` on your home Wi-Fi.
+Your test screen is `esper-49f5c0` (`ESPER-49F5C0`), at `192.168.0.16` on your home Wi-Fi, with
+player **1.4.0**: it takes pictures, GIFs and the callout. Text designs and games need a newer
+player built with Wi-Fi on (README, "Your screen's player decides what it can take").
 
 **From the emulator, on your Wi-Fi**
 
 The emulator reaches your home network through your Mac. Your screen should appear under
 **Screens on this network**; if not, type `192.168.0.16` into **Your screen on Wi-Fi**. Then send
-a picture and check the log and the **Checks** tab as above: the display stays dark because it's
-broken.
+a picture and check the log and **What the screen reported** as above: the display stays dark
+because it's broken.
 
 **The hotspot set-up**
 
@@ -202,8 +258,8 @@ From the emulator (through your Mac):
 
 1. On your Mac, click the Wi-Fi icon in the menu bar and join **ESPER-49F5C0**. It has no
    internet; that's expected. Your Mac is now off your home network, and so is the emulator.
-2. In the app's **Wi-Fi setup** tab keep the address `192.168.4.1`, then **Check set-up mode**
-   and **Find networks**. The emulator's requests go out through your Mac to the screen.
+2. On link → setup keep the address `192.168.4.1`, then **Check set-up mode** and **Find
+   networks**. The emulator's requests go out through your Mac to the screen.
 3. Pick your home Wi-Fi, type its password, **Join**.
 4. When it says "Your screen is on … at http://…", switch the Mac back to your home Wi-Fi and
    press **Check the screen**. The hotspot turns itself off 90 seconds after joining.
@@ -223,11 +279,12 @@ App log says "requests go over Wi-Fi … even if it has no internet").
    details → Install anyway** (wording varies by phone).
 4. Or, with **USB debugging** on (Settings → About phone → tap **Build number** 7 times →
    System → Developer options → USB debugging), plug the phone in and run
-   `adb install -r builds/ESPER-Magician-0.1.0-android.apk`.
+   `adb install -r builds/Kybernetics-0.2.0-android.apk`. (That cable only puts the app on the
+   phone; the app itself never uses USB.)
 
-**Google's developer verification**, as of late November 2026: since 30 September 2026, in
-Brazil, Indonesia, Singapore and Thailand, apps from the participating app stores must come from
-a registered developer. Installing with `adb` still works there, and so does Android's new
+**Google's developer verification**, as of December 2026: since 30 September 2026, in Brazil,
+Indonesia, Singapore and Thailand, apps from the participating app stores must come from a
+registered developer. Installing with `adb` still works there, and so does Android's new
 "advanced flow" for installing unverified apps (it adds a few security steps). Google plans to
 require verification for apps from every install source in every country during 2027, and
 offers free "limited distribution" accounts for hobbyists to share an app with a small number of

@@ -2,9 +2,13 @@
 """
 A stand-in for an ESPER screen, for testing the app without the hardware.
 
-It answers the same HTTP routes as the ESPER player firmware 1.4.0
-(esper-magician/firmware/main/web.c), keeps the same kind of log, and checks
-every picture the way the screen does (header, screen size, CRC-32):
+It answers the same HTTP routes as the player firmware 1.23.0 built with
+Wi-Fi on (ESPER_WIFI; kybernetics/firmware/main/web.c), keeps the same kind of
+log, and checks everything it is sent the way the screen does (header, kind,
+screen size, CRC-32). It takes every kind the player shows: pictures (JPEG,
+GIF), text designs, the shot counter, the clock, Forehead and Spin the Bottle.
+Like a real Wi-Fi build, it has no Link, so it turns down the proximity screen.
+--player 1.4.0 makes it an older player that only shows pictures and GIFs.
 
   GET  /info             firmware, version, hostname, screen size, capacity
   POST /media            the 4 KB header + JPEG or GIF; OK only if the CRC matches
@@ -53,17 +57,38 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 FIRMWARE = "ESPER player"
-VERSION = "1.4.0"
+VERSION = "1.23.0"
 MEDIA_PARTITION = 0x230000  # 2,240 KB, like firmware/partitions.media.csv
 HEADER_BYTES = 4096
 LOG_BYTES = 8192  # logbuf.c keeps the last 8 KB
 SETUP_IP = "192.168.4.1"
-SITE = "https://esper-magician.vercel.app"
+SITE = "https://kybernetics.vercel.app"
 
 BOARDS = {
-    "devkit-30": "board devkit-30: 1.9-inch ST7789 on an ESP32 DevKit 30-pin, BLK GPIO 17, button GPIO 16",
-    "devkit-38": "board devkit-38: 1.9-inch ST7789 on an ESP32 DevKit 38-pin, BLK GPIO 32, button GPIO 33",
+    "devkit-30": ("1.9-inch ST7789 on an ESP32 DevKit 30-pin", 17, 16),
+    "devkit-38": ("1.9-inch ST7789 on an ESP32 DevKit 38-pin", 32, 33),
+    "c3-mini": ("1.9-inch ST7789 on an ESP32-C3 Super Mini", 5, 9),
 }
+
+# The first player that shows each kind (media_format.h); older ones call it a damaged header.
+KINDS = {
+    1: ("JPEG", "1.0.0"),
+    2: ("GIF", "1.0.0"),
+    3: ("Text design", "1.6.0"),
+    4: ("Shot counter", "1.7.0"),
+    5: ("Clock", "1.8.0"),
+    6: ("Proximity", "1.10.0"),
+    7: ("Forehead", "1.13.0"),
+    8: ("Spin the Bottle", "1.17.0"),
+}
+DRINKS = ["beer", "tequila", "cognac", "cocktail"]
+PLACES = ["flat", "forehead", "left", "right"]
+
+
+def older(version: str, than: str) -> bool:
+    a = [int(part) for part in version.split(".")]
+    b = [int(part) for part in than.split(".")]
+    return a < b
 
 # The networks /scan reports. "password" None means an open network; "result" is
 # what joining it does (the screen's own words, from reason_words() in network.c).
@@ -197,14 +222,18 @@ class Screen:
         self.save_dir = Path(args.save_dir).expanduser().resolve()
         self.save_dir.mkdir(parents=True, exist_ok=True)
         self.hotspot_timer: threading.Timer | None = None
+        self.version = args.player
 
     # ---- start-up, like app_main() in main.c and network_start() ----
 
     def boot(self) -> None:
         log = self.log
         log.add("I", "media", "media partition: 2240 KB at 0x1d0000", at=688)
-        log.add("I", "esper", f"{FIRMWARE} {VERSION} on a {self.width}x{self.height} screen", at=688)
-        log.add("I", "esper", BOARDS[self.args.board], at=688)
+        log.add("I", "esper", f"{FIRMWARE} {self.version} on a {self.width}x{self.height} screen", at=688)
+        name, blk, button = BOARDS[self.args.board]
+        # Players before 1.14.0 also give the button's pin.
+        pins = f"BLK GPIO {blk}, button GPIO {button}" if older(self.version, "1.14.0") else f"BLK GPIO {blk}"
+        log.add("I", "esper", f"board {self.args.board}: {name}, {pins}", at=688)
         log.add("I", "esper", "no picture yet: showing the test card", at=760)
         log.add("I", "esper", "backlight on: showing the test card", at=1068)
         log.add("I", "wifi", "wifi driver task: 3ffcb924, prio:23, stack:6656, core=0", at=1078)
@@ -339,7 +368,8 @@ class Screen:
                 "The screen couldn’t save the picture.",
                 ("W", "picture was made by a newer website; update the firmware over USB"),
             )
-        if kind not in (1, 2) or length == 0 or length > MEDIA_PARTITION - HEADER_BYTES:
+        known = KINDS.get(kind)
+        if not known or older(self.version, known[1]) or length == 0 or length > MEDIA_PARTITION - HEADER_BYTES:
             return not_saved("ESP_ERR_INVALID_STATE", "The screen couldn’t save the picture.", ("W", "picture header is damaged"))
         if fail == "size" or (width, height) != (self.width, self.height):
             shown = (width + 1, height) if fail == "size" else (width, height)
@@ -356,10 +386,22 @@ class Screen:
                 "The picture arrived damaged. Try again.",
                 ("W", f"picture is damaged (CRC 0x{actual:08x}, expected 0x{crc:08x})"),
             )
-        name = "GIF" if kind == 2 else "JPEG"
+        name = KINDS[kind][0]
+        if kind == 6:
+            # A Wi-Fi build has no Link (ESPER_LINK depends on !ESPER_WIFI).
+            return not_saved(
+                "ESP_ERR_NOT_SUPPORTED",
+                "The screen couldn’t save the picture.",
+                ("W", "the proximity screen needs the radio link (ESPER_LINK)"),
+            )
         with self.lock:
             self.picture, self.picture_kind = stored, name
         self._save(stored, name)
+        if kind > 2:
+            for _ in range(2):
+                log.add("I", "media", f"{name}, {length} bytes, CRC 0x{crc:08x} OK")
+            self._kind_lines(kind, stored)
+            return HTTPStatus.OK, True, "Saved"
         # media_write_end() loads it once, then the main loop loads it again and draws it.
         for _ in range(2):
             if name == "GIF":
@@ -380,8 +422,39 @@ class Screen:
                 log.add("I", "media", f"drew JPEG {info[0]}x{info[1]} at ({x},{y})")
         return HTTPStatus.OK, True, "Saved"
 
+    def _kind_lines(self, kind: int, p: bytes) -> None:
+        """What the player logs as it starts each of the newer kinds (shots.c, guess_screen.c...)."""
+        log = self.log
+        if kind == 3:
+            log.add("I", "scene", f"design: 1 parts over a colour, {len(p)} bytes; 98304 bytes of memory free")
+            log.add("I", "scene", "drew design 320x170 with 1 parts")
+        elif kind == 4 and len(p) >= 15 and p[:4] == b"SHOT":
+            count = struct.unpack("<H", p[6:8])[0]
+            drink, turn, place = p[12], p[13] & 3, p[14]
+            log.add("I", "shots", f"count {count}")
+            log.add("I", "shots", f"drink {DRINKS[min(drink, 3)]}, turn {turn}, place {PLACES[min(place, 3)]}")
+            log.add("W", "shots", "no gyro board: nothing counts tips, so the count only changes from the website")
+            log.add("I", "shots", f"drew shot counter {320 if turn & 1 else 170}x{170 if turn & 1 else 320} in 24 ms")
+        elif kind == 5:
+            log.add("I", "clock", "clock: needs the time")
+        elif kind == 7 and len(p) >= 9 and p[:4] == b"GUES":
+            decks, words, at = p[8], 0, 9
+            for _ in range(decks):
+                at += 1 + p[at]
+                count = p[at]
+                at += 1
+                for _ in range(count):
+                    at += 1 + p[at]
+                words += count
+            side = "left" if p[6] == 3 else "right"
+            log.add("I", "guess", f"Forehead: {decks} decks, {words} words, {p[7]} s a round, held with the pins on the {side}")
+            log.add("W", "guess", "no gyro board: it can't tell when it's tipped, so no round can start")
+        elif kind == 8 and len(p) >= 9 and p[:4] == b"BOTL":
+            log.add("I", "bottle", f"Spin the Bottle: {p[6]} truths, {p[7]} dares, {p[8]} slices")
+            log.add("W", "bottle", "no gyro board: spin it and pick from the website")
+
     def _save(self, payload: bytes, name: str) -> None:
-        extension = "gif" if name == "GIF" else "jpg"
+        extension = {"GIF": "gif", "JPEG": "jpg"}.get(name, "bin")
         for old in self.save_dir.glob("last-picture.*"):
             old.unlink()
         path = self.save_dir / f"last-picture.{extension}"
@@ -394,7 +467,7 @@ def allowed_origin(origin: str) -> bool:
     """Same as allowed_origin() in web.c."""
     if origin == SITE:
         return True
-    prefix, suffix = "https://esper-magician-", ".vercel.app"
+    prefix, suffix = "https://kybernetics-", ".vercel.app"
     if origin.startswith(prefix) and origin.endswith(suffix) and len(origin) > len(prefix) + len(suffix):
         middle = origin[len(prefix) : -len(suffix)]
         return all(c.islower() or c.isdigit() or c == "-" for c in middle)
@@ -482,7 +555,7 @@ def make_handler(screen: Screen):
                         HTTPStatus.OK,
                         {
                             "firmware": FIRMWARE,
-                            "version": VERSION,
+                            "version": screen.version,
                             "hostname": screen.hostname,
                             "screen": {"width": screen.width, "height": screen.height},
                             "capacity": MEDIA_PARTITION,
@@ -533,7 +606,7 @@ def make_handler(screen: Screen):
                     if screen.picture is None:
                         self.send(HTTPStatus.NOT_FOUND, b"No picture yet", "text/plain")
                     else:
-                        kind = "image/gif" if screen.picture_kind == "GIF" else "image/jpeg"
+                        kind = {"GIF": "image/gif", "JPEG": "image/jpeg"}.get(screen.picture_kind or "", "application/octet-stream")
                         self.send(HTTPStatus.OK, screen.picture, kind)
                 elif path == "/mock/fail":
                     what = self.query().get("next", "")
@@ -625,7 +698,7 @@ def make_handler(screen: Screen):
 <style>body{{font:16px system-ui;margin:2rem;background:#f6f5f1}} .glass{{display:inline-block;background:#000;padding:12px;border-radius:12px}}
 img{{display:block;image-rendering:pixelated;object-fit:contain;background:#000}} code{{background:#fff;padding:0 .3em}}</style></head>
 <body><h1>Mock ESPER screen</h1>
-<p>{html.escape(screen.hostname)} · {screen.width}×{screen.height} · firmware {VERSION} · {html.escape(state)}</p>
+<p>{html.escape(screen.hostname)} · {screen.width}×{screen.height} · player {screen.version} · {html.escape(state)}</p>
 <p>Address <code>{html.escape(screen.url)}</code> (also <code>{html.escape(screen.local_url)}</code>)</p>
 <h2>What the glass would show</h2><div class="glass">{picture}</div>
 <p>This page refreshes every 3 seconds.</p></body></html>""".encode()
@@ -685,6 +758,7 @@ def main() -> None:
                         help="wifi: already on HomeWiFi (default). hotspot: no Wi-Fi saved, set-up mode")
     parser.add_argument("--code", default="4d4f43", help="the six hex digits in esper-xxxxxx (default 4d4f43)")
     parser.add_argument("--board", choices=sorted(BOARDS), default="devkit-30")
+    parser.add_argument("--player", default=VERSION, help=f"player version it says it runs (default {VERSION}); 1.4.0 shows only pictures and GIFs")
     parser.add_argument("--screen", default="170x320", help="screen size it reports (default 170x320)")
     parser.add_argument("--advertise-ip", help="address to report and advertise (default: this computer's LAN address)")
     parser.add_argument("--kbps", type=float, default=0, help="receive pictures this slowly, in KB/s (default: full speed)")
@@ -707,7 +781,7 @@ def main() -> None:
         sys.exit(f"Can't listen on port {args.port}: {error.strerror}. Is another mock (or a web server) running? Try --port 8080.")
     server.daemon_threads = True
 
-    print(f"Mock ESPER screen {screen.hostname} ({screen.width}x{screen.height}, firmware {VERSION}, {args.board})")
+    print(f"Mock screen {screen.hostname} ({screen.width}x{screen.height}, player {screen.version} with Wi-Fi, {args.board})")
     print(f"  Mode: {'set-up hotspot (no Wi-Fi saved)' if args.mode == 'hotspot' else 'on Wi-Fi “HomeWiFi”'}")
     print(f"  This computer:     http://127.0.0.1{'' if args.port == 80 else f':{args.port}'}/")
     print(f"  Other devices:     {screen.url}")

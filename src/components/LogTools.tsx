@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { copyText, exportText, revealFile } from '../native/files.ts'
+import { copyText, exportText, revealFile, shareText } from '../native/files.ts'
 import { IN_APP } from '../native/tauri.ts'
-import { callAndroid, ON_ANDROID } from '../native/android.ts'
 import { addAppLog } from '../native/appLog.ts'
+import { ON_ANDROID, ON_IOS } from '../native/platform.ts'
 
 /** Copy and Export buttons for a log, with what happened. */
 export default function LogTools({ what, text, onClear }: { what: 'screen-log' | 'app-log'; text: () => string; onClear?: () => void }) {
@@ -32,33 +32,35 @@ export default function LogTools({ what, text, onClear }: { what: 'screen-log' |
 
   return (
     <div className="log-tools">
-      <button type="button" className="button button-small" onClick={() => void copy()}>
+      <button type="button" className="button button-file button-small" onClick={() => void copy()}>
         Copy
       </button>
-      <button type="button" className="button button-small" onClick={() => void save()}>
+      <button type="button" className="button button-file button-small" onClick={() => void save()}>
         Export
       </button>
-      {ON_ANDROID ? (
+      {ON_ANDROID || ON_IOS ? (
         <button
           type="button"
-          className="button button-small"
+          className="button button-file button-small"
           onClick={() => {
-            const shared = callAndroid((bridge) => bridge.shareText(`ESPER Magician ${name}`, text()))
-            addAppLog('app', shared?.ok ? `shared the ${name}` : `couldn't share the ${name}: ${shared?.detail}`, shared?.ok ? 'info' : 'error')
+            shareText(`Kybernetics ${name}`, text()).then(
+              () => addAppLog('app', `shared the ${name}`),
+              (error) => addAppLog('app', `couldn't share the ${name}: ${String(error)}`, 'error'),
+            )
           }}
         >
           Share
         </button>
       ) : null}
       {onClear ? (
-        <button type="button" className="button button-small" onClick={onClear}>
+        <button type="button" className="button button-file button-small" onClick={onClear}>
           Clear
         </button>
       ) : null}
       {message ? (
         <span className="helper log-tools__message" role="status">
           {message}
-          {saved && IN_APP && !ON_ANDROID ? (
+          {saved && IN_APP && !ON_ANDROID && !ON_IOS ? (
             <>
               {' '}
               <button type="button" className="link-button" onClick={() => void revealFile(saved)}>

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "ESPER Magician",
-  "version": "0.1.0",
+  "productName": "Kybernetics",
+  "version": "0.2.0",
   "identifier": "io.github.espermagician",
   "build": {
     "frontendDist": "../dist",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "ESPER Magician"
+        "title": "Kybernetics"
       }
     ],
     "security": {
@@ -22,11 +22,17 @@
   "bundle": {
     "active": true,
     "category": "Utility",
-    "shortDescription": "Put pictures and GIFs on an ESPER screen over Wi-Fi",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "shortDescription": "Put pictures, signs and games on your Kybernetics screen over Wi-Fi",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
     "android": {
       "minSdkVersion": 24,
-      "versionCode": 1
+      "versionCode": 2
     }
   }
 }

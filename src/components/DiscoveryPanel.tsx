@@ -24,8 +24,8 @@ const STATUS: Record<DiscoveryStatus, string> = {
 /** Screens found with Bonjour/mDNS, each checked with GET /info. */
 export default function DiscoveryPanel({ status, problem, screens, ignored, knownUrl, onSearch, onStop, onUse }: Props) {
   return (
-    <section className="flash discovery" aria-label="Screens on this network">
-      <h3>Screens on this network</h3>
+    <section className="panel discovery" aria-label="Screens on this network">
+      <h2>Screens on this network</h2>
       <p className="helper" aria-live="polite">
         {STATUS[status]}
       </p>
@@ -33,7 +33,7 @@ export default function DiscoveryPanel({ status, problem, screens, ignored, know
       {screens.length ? (
         <ul className="discovery__list">
           {screens.map((screen) => (
-            <li key={screen.host} className="discovery__item">
+            <li key={screen.key} className="discovery__item">
               <div>
                 <strong>{screen.name}</strong> · <code>{screen.host}</code> · {screen.addresses.join(', ')}
                 {screen.port !== 80 ? ` port ${screen.port}` : ''}
@@ -51,7 +51,7 @@ export default function DiscoveryPanel({ status, problem, screens, ignored, know
               ) : (
                 <button
                   type="button"
-                  className="button button-small"
+                  className="button button-file button-small"
                   disabled={screen.check.status !== 'ok'}
                   onClick={() => onUse(screen.url, screen.localUrl, screen.check.status === 'ok' ? screen.check.info : undefined)}
                 >
@@ -75,13 +75,13 @@ export default function DiscoveryPanel({ status, problem, screens, ignored, know
           {ON_ANDROID ? ' In the Android emulator, the mock screen on your Mac is 10.0.2.2.' : ''}
         </p>
       ) : null}
-      <div className="flash__actions">
+      <div className="app-actions">
         {status === 'on' || status === 'starting' ? (
-          <button type="button" className="button button-small" onClick={onStop}>
+          <button type="button" className="button button-file button-small" onClick={onStop}>
             Stop looking
           </button>
         ) : (
-          <button type="button" className="button button-small" onClick={onSearch} disabled={status === 'unavailable'}>
+          <button type="button" className="button button-file button-small" onClick={onSearch} disabled={status === 'unavailable'}>
             Search again
           </button>
         )}

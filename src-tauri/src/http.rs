@@ -88,7 +88,9 @@ fn describe(error: &reqwest::Error, timeout: Duration) -> (&'static str, String)
                     format!(
                         "{io}: this device can't reach that address. Check it's on the same Wi-Fi as the screen{}",
                         if cfg!(target_os = "macos") {
-                            ", and that ESPER Magician is allowed in System Settings → Privacy & Security → Local Network"
+                            ", and that Kybernetics is allowed in System Settings → Privacy & Security → Local Network"
+                        } else if cfg!(target_os = "ios") {
+                            ", and that Local Network is on for Kybernetics in Settings → Privacy & Security → Local Network"
                         } else {
                             ""
                         }

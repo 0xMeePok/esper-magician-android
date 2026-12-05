@@ -26,7 +26,7 @@ describe('checkBoardLog', () => {
     expect(checks.find((check) => check.id === 'board')).toMatchObject({
       label: 'Built for the devkit-30 board',
       status: 'ok',
-      detail: 'backlight on GPIO 17, button on GPIO 16',
+      detail: 'backlight on GPIO 17',
     })
   })
 

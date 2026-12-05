@@ -106,11 +106,11 @@ function dialog() {
 }
 
 function pageViewport() {
-  return document.querySelector('.app .viewport')
+  return document.querySelector('.page .viewport')
 }
 
 async function storedCrops(): Promise<unknown[]> {
-  const open = idb.open('esper-magician')
+  const open = idb.open('kybernetics')
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     open.onsuccess = () => resolve(open.result)
     open.onerror = () => reject(open.error)
@@ -134,14 +134,6 @@ describe('Crop button (ASH-29)', () => {
     await click(button)
     expect(dialog()).toBeNull()
 
-    const photoFrame = [...container.querySelectorAll('[role="radio"]')].find((node) =>
-      node.textContent?.includes('Photo frame'),
-    )
-    await click(photoFrame)
-    await settle()
-    expect(cropButton()?.getAttribute('aria-disabled')).toBe('true')
-    expect(container.textContent).toContain(CROP_DISABLED_HELPER)
-
     await choose(container, new File([bytes], 'beach.png', { type: 'image/png' }))
     expect(cropButton()?.hasAttribute('aria-disabled')).toBe(false)
     expect(container.textContent).not.toContain(CROP_DISABLED_HELPER)
@@ -159,11 +151,11 @@ describe('crop editor (ASH-29)', () => {
     const editor = dialog()
     expect(editor?.getAttribute('aria-modal')).toBe('true')
     const title = editor?.querySelector('h2')
-    expect(title?.textContent).toBe('Crop for 1.9-inch screen')
+    expect(title?.textContent).toBe('Crop for your screen')
     expect(editor?.getAttribute('aria-labelledby')).toBe(title?.id)
     expect(document.activeElement).toBe(title)
     expect(editor?.textContent).toContain('Shape locked to your screen (170 × 320)')
-    expect(document.querySelector('.app')?.hasAttribute('inert')).toBe(true)
+    expect(document.querySelector('.page')?.hasAttribute('inert')).toBe(true)
     expect(editor?.textContent).not.toContain(EDITOR_COPY.gifCaption)
 
     const preview = editor?.querySelector('.crop-dialog__preview .viewport')
@@ -187,14 +179,14 @@ describe('crop editor (ASH-29)', () => {
 
     await click(buttonNamed(EDITOR_COPY.apply, editor!))
     expect(dialog()).toBeNull()
-    expect(document.querySelector('.app')?.hasAttribute('inert')).toBe(false)
+    expect(document.querySelector('.page')?.hasAttribute('inert')).toBe(false)
     expect(document.activeElement).toBe(cropButton())
     expect(pageViewport()?.getAttribute('data-framing')).toBe('cropped')
     expect(pageViewport()?.querySelector('.viewport__cropped')?.getAttribute('style')).toContain(
       'rotate(90deg)',
     )
     expect(container.textContent).toContain(CROPPED_CAPTION)
-    expect(container.textContent).toContain('Crop applied for the 1.9-inch screen.')
+    expect(container.textContent).toContain('Crop applied for your screen.')
     await settle()
     const [saved] = (await storedCrops()) as Array<Record<string, { rotationDeg: number }>>
     expect(saved?.['1.9']?.rotationDeg).toBe(90)
@@ -230,7 +222,7 @@ describe('crop editor (ASH-29)', () => {
     await click(buttonNamed(EDITOR_COPY.apply, dialog()!))
     expect(pageViewport()?.getAttribute('data-framing')).toBe('contain')
     expect(again.textContent).not.toContain(CROPPED_CAPTION)
-    expect(again.textContent).toContain('Crop removed for the 1.9-inch screen.')
+    expect(again.textContent).toContain('Crop removed for your screen.')
     await settle()
     const remaining = await storedCrops()
     expect(remaining).toHaveLength(2)

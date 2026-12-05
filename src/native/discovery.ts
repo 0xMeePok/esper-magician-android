@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { askInfo, type ScreenInfo } from '../flash/wifi.ts'
 import { addAppLog } from './appLog.ts'
-import { IN_APP, invoke, listen } from './tauri.ts'
+import { IOS_PLUGIN, ON_IOS } from './platform.ts'
+import { Channel, IN_APP, invoke, listen } from './tauri.ts'
 
 /**
- * Finding screens with Bonjour/mDNS (src-tauri/src/discovery.rs). The player advertises
- * `_http._tcp` on host esper-xxxxxx.local, so every `_http._tcp` service is looked at, the ones
- * whose host starts with "esper-" are kept, and each is checked with GET /info.
+ * Finding screens with Bonjour/mDNS. The player advertises `_http._tcp` as "ESPER screen" on host
+ * esper-xxxxxx.local, so every `_http._tcp` service is looked at, the screens are kept, and each
+ * is checked with GET /info.
+ *
+ * - Android (and desktop): Rust browses with mdns-sd (src-tauri/src/discovery.rs); Android holds a
+ *   Wi-Fi multicast lock meanwhile (MainActivity.kt).
+ * - iOS: raw multicast needs an entitlement Apple must approve, so a Swift plugin browses with
+ *   NWBrowser instead (allowed by NSBonjourServices in Info.plist). NWBrowser gives the service's
+ *   address, not its host name, so a screen is recognised by its name ("ESPER screen…") and GET /info
+ *   supplies its host name.
  */
-type NativeEvent =
+export type NativeEvent =
   | { kind: 'started'; detail: string }
   | { kind: 'query'; detail: string }
   | { kind: 'found'; name: string }
@@ -16,6 +24,7 @@ type NativeEvent =
       kind: 'resolved'
       name: string
       fullname: string
+      /** "esper-49f5c0.local", or "" when the platform doesn't say (iOS). */
       host: string
       port: number
       addresses: string[]
@@ -27,16 +36,59 @@ type NativeEvent =
   | { kind: 'problem'; detail: string }
   | { kind: 'network'; detail: string }
 
+const iosListeners = new Set<(event: NativeEvent) => void>()
+
+export async function startDiscovery(): Promise<void> {
+  if (!IN_APP) return
+  if (ON_IOS) {
+    // Events come back on a channel, the same shape as the Rust side's.
+    const events = new Channel<NativeEvent>()
+    events.onmessage = (event) => iosListeners.forEach((listener) => listener(event))
+    await invoke(`plugin:${IOS_PLUGIN}|browse_start`, { type: '_http._tcp', onEvent: events })
+  } else await invoke('discovery_start')
+}
+
+export async function stopDiscovery(): Promise<void> {
+  if (!IN_APP) return
+  if (ON_IOS) await invoke(`plugin:${IOS_PLUGIN}|browse_stop`).catch(() => {})
+  else await invoke('discovery_stop').catch(() => {})
+}
+
+/** Every discovery event, from whichever side browses. Returns a way to stop listening. */
+export function onDiscovery(handler: (event: NativeEvent) => void): () => void {
+  if (!IN_APP) return () => {}
+  let stop: (() => void) | null = null
+  let gone = false
+  const done = (unlisten: () => void) => {
+    if (gone) unlisten()
+    else stop = unlisten
+  }
+  if (ON_IOS) {
+    iosListeners.add(handler)
+    done(() => iosListeners.delete(handler))
+  } else {
+    void listen<NativeEvent>('discovery', ({ payload }) => handler(payload)).then(done)
+  }
+  return () => {
+    gone = true
+    stop?.()
+  }
+}
+
 export type ScreenCheck = { status: 'checking' } | { status: 'ok'; info: ScreenInfo } | { status: 'failed'; reason: string }
 
 export type FoundScreen = {
+  /** Stays the same for one screen across its answers: its host name, or name@address on iOS. */
+  key: string
   /** The advertised name, "ESPER screen" (or "ESPER screen (2)" when two share a network). */
   name: string
+  /** esper-49f5c0.local; on iOS only once GET /info has said. */
   host: string
   port: number
   addresses: string[]
   url: string
-  localUrl: string
+  /** http://esper-49f5c0.local/, once its host name is known. */
+  localUrl: string | null
   check: ScreenCheck
 }
 
@@ -57,9 +109,8 @@ export function useDiscovery(autoStart: boolean) {
   const [problem, setProblem] = useState<string | null>(null)
   const [screens, setScreens] = useState<FoundScreen[]>([])
   const [ignored, setIgnored] = useState<string[]>([])
-  const [startedAt, setStartedAt] = useState<number | null>(null)
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const checked = useRef(new Map<string, string>()) // host → addresses it was checked at
+  const checked = useRef(new Map<string, string>()) // key → address it was checked at
   // mDNS answers arrive once per network interface; the log says each thing once.
   const said = useRef(new Set<string>())
   const sayOnce = (key: string, text: string) => {
@@ -68,17 +119,19 @@ export function useDiscovery(autoStart: boolean) {
     addAppLog('discovery', text, 'info', false)
   }
 
-  const confirm = useCallback(async (found: FoundScreen) => {
-    const update = (check: ScreenCheck) =>
-      setScreens((all) => all.map((screen) => (screen.host === found.host ? { ...screen, check } : screen)))
+  const confirm = useCallback(async (key: string, found: FoundScreen) => {
+    const update = (change: Partial<FoundScreen>) =>
+      setScreens((all) => all.map((screen) => (screenKey(screen) === key ? { ...screen, ...change } : screen)))
     try {
       const info = await askInfo(found.url, 6000)
-      update({ status: 'ok', info })
-      addAppLog('discovery', `confirmed ${found.host}: ${info.firmware ?? '?'} ${info.version ?? '?'}, ${info.screen?.width ?? '?'}×${info.screen?.height ?? '?'}`, 'info')
+      if (info.firmware && !/ESPER player/i.test(info.firmware)) throw new Error(`it's ${info.firmware}, not a screen`)
+      const host = found.host || (info.hostname ? `${info.hostname}.local` : '')
+      update({ check: { status: 'ok', info }, host, localUrl: host ? `http://${withPort(host, found.port)}/` : null })
+      addAppLog('discovery', `confirmed ${host || found.url}: ${info.firmware ?? '?'} ${info.version ?? '?'}, ${info.screen?.width ?? '?'}×${info.screen?.height ?? '?'}`)
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
-      update({ status: 'failed', reason })
-      addAppLog('discovery', `${found.host} didn't answer GET /info: ${reason}`, 'warn')
+      update({ check: { status: 'failed', reason } })
+      addAppLog('discovery', `${found.host || found.url} didn't answer GET /info: ${reason}`, 'warn')
     }
   }, [])
 
@@ -97,36 +150,37 @@ export function useDiscovery(autoStart: boolean) {
           return
         case 'resolved': {
           if (!event.esper) {
-            sayOnce(`ignored:${event.name}`, `ignored “${event.name}” at ${event.host}: not an ESPER screen`)
+            sayOnce(`ignored:${event.name}`, `ignored “${event.name}”${event.host ? ` at ${event.host}` : ''}: not a Kybernetics screen`)
             setIgnored((all) => (all.includes(event.name) ? all : [...all, event.name]))
             return
           }
           const ipv4 = event.addresses.filter((address) => !address.includes(':'))
           const best = ipv4[0] ?? event.addresses[0]
           sayOnce(
-            `resolved:${event.host}:${event.port}:${event.addresses.join(',')}`,
-            `“${event.name}” is ${event.host}:${event.port} at ${event.addresses.join(', ') || 'no address yet'}`,
+            `resolved:${event.name}:${event.host}:${event.port}:${event.addresses.join(',')}`,
+            `“${event.name}” is ${event.host || 'at'} ${event.host ? `${event.host}:${event.port} at ` : ''}${event.addresses.join(', ') || 'no address yet'}${event.host ? '' : `:${event.port}`}`,
           )
           if (!best) return
           const found: FoundScreen = {
+            key: event.host || `${event.name}@${best}`,
             name: event.name,
             host: event.host,
             port: event.port,
             addresses: event.addresses,
             url: addressUrl(best, event.port),
-            localUrl: `http://${withPort(event.host, event.port)}/`,
+            localUrl: event.host ? `http://${withPort(event.host, event.port)}/` : null,
             check: { status: 'checking' },
           }
-          const key = `${found.url}`
-          const again = checked.current.get(found.host) !== key
+          const key = screenKey(found)
+          const again = checked.current.get(key) !== found.url
           setScreens((all) => {
-            const old = all.find((screen) => screen.host === found.host)
-            const next = old && !again ? { ...found, check: old.check } : found
-            return old ? all.map((screen) => (screen.host === found.host ? next : screen)) : [...all, next]
+            const old = all.find((screen) => screenKey(screen) === key)
+            const next = old && !again ? { ...found, check: old.check, host: old.host || found.host, localUrl: old.localUrl ?? found.localUrl } : found
+            return old ? all.map((screen) => (screenKey(screen) === key ? next : screen)) : [...all, next]
           })
           if (again) {
-            checked.current.set(found.host, key)
-            void confirm(found)
+            checked.current.set(key, found.url)
+            void confirm(key, found)
           }
           return
         }
@@ -146,34 +200,24 @@ export function useDiscovery(autoStart: boolean) {
           addAppLog('discovery', event.detail, 'info', false)
       }
     },
+    // sayOnce only touches a ref
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
     [confirm],
   )
 
-  useEffect(() => {
-    if (!IN_APP) return
-    let unlisten: (() => void) | null = null
-    let gone = false
-    void listen<NativeEvent>('discovery', ({ payload }) => handle(payload)).then((stop) => {
-      if (gone) stop()
-      else unlisten = stop
-    })
-    return () => {
-      gone = true
-      unlisten?.()
-    }
-  }, [handle])
+  useEffect(() => onDiscovery(handle), [handle])
 
   const stop = useCallback(async () => {
     if (stopTimer.current) clearTimeout(stopTimer.current)
     stopTimer.current = null
     if (!IN_APP) return
-    await invoke('discovery_stop').catch(() => {})
+    await stopDiscovery()
     setStatus('off')
   }, [])
 
   const start = useCallback(async () => {
     if (!IN_APP) return
-    await invoke('discovery_stop').catch(() => {})
+    await stopDiscovery()
     checked.current.clear()
     said.current.clear()
     setScreens([])
@@ -181,9 +225,8 @@ export function useDiscovery(autoStart: boolean) {
     setProblem(null)
     setStatus('starting')
     try {
-      await invoke('discovery_start')
+      await startDiscovery()
       setStatus('on')
-      setStartedAt(Date.now())
       if (stopTimer.current) clearTimeout(stopTimer.current)
       stopTimer.current = setTimeout(() => {
         addAppLog('discovery', `stopped looking after ${SEARCH_MS / 1000} s; press “Search again” to look again`)
@@ -197,14 +240,21 @@ export function useDiscovery(autoStart: boolean) {
     }
   }, [stop])
 
+  // Looks while the page is open, and stops when it goes.
   useEffect(() => {
     if (autoStart) void start()
     return () => {
       if (stopTimer.current) clearTimeout(stopTimer.current)
+      void stopDiscovery()
     }
-    // Only when the app opens.
+    // Only when the page opens.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  return { status, problem, screens, ignored, startedAt, start, stop, recheck: confirm }
+  return { status, problem, screens, ignored, start, stop, recheck: confirm }
+}
+
+/** One screen, however many interfaces it answers on. */
+function screenKey(screen: { key: string }) {
+  return screen.key
 }
