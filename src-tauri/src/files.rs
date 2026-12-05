@@ -18,6 +18,10 @@ fn safe_name(name: &str) -> String {
 /// Saves `text` to the Downloads folder and returns where it went.
 #[tauri::command]
 pub fn save_text(app: AppHandle, name: String, text: String) -> Result<String, String> {
+    // iOS: the app's own Documents folder, which the Files app shows (UIFileSharingEnabled).
+    #[cfg(target_os = "ios")]
+    let dir: PathBuf = app.path().document_dir().map_err(|e| format!("no Documents folder: {e}"))?;
+    #[cfg(not(target_os = "ios"))]
     let dir: PathBuf = app.path().download_dir().map_err(|e| format!("no Downloads folder: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("can't open {}: {e}", dir.display()))?;
     let name = safe_name(&name);

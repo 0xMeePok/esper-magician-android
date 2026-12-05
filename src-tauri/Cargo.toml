@@ -1,7 +1,7 @@
 [package]
 name = "esper-magician"
-version = "0.1.0"
-description = "Put pictures and GIFs on an ESPER screen over Wi-Fi"
+version = "0.2.0"
+description = "Kybernetics: put pictures, signs and games on your screen over Wi-Fi"
 authors = ["ESPER Magician"]
 license = "MIT"
 repository = "https://github.com/0xMeePok/esper-magician-android"
@@ -28,7 +28,10 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 bytes = "1"
 base64 = "0.22"
 url = "2"
-# Bonjour/mDNS in plain Rust, the same on macOS and Android.
+
+# Bonjour/mDNS in plain Rust on Android (and desktop). iOS uses NWBrowser through a Swift plugin:
+# raw multicast there needs an entitlement Apple must approve.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 mdns-sd = "0.22"
 
 [profile.release]

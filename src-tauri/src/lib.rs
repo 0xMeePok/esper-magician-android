@@ -52,7 +52,12 @@ fn exit_app(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // The iOS app's own Swift plugin: Bonjour (NWBrowser), the clipboard, the share sheet, Settings.
+    // Only the iOS repo depends on it; elsewhere this line isn't compiled.
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_kybernetics::init());
+    builder
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -79,5 +84,5 @@ pub fn run() {
             exit_app,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running ESPER Magician");
+        .expect("error while running Kybernetics");
 }

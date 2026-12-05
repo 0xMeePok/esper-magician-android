@@ -6,6 +6,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export PATH="$HOME/.cargo/bin:$PATH"   # rustup's cargo, which reads rust-toolchain.toml
+# Vite 8 and Vitest 5 need Node 22 or newer; use Homebrew's if the default one is older.
+if [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -lt 22 ] && [ -x /opt/homebrew/bin/node ]; then
+  export PATH="/opt/homebrew/bin:$PATH"
+fi
+echo "Node $(node -v)"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export NDK_HOME="${NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
 export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 21)}"
@@ -19,7 +24,7 @@ npx tauri android build --apk --target aarch64 --target x86_64
 VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
 APK=$(ls src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk | head -1)
 mkdir -p builds
-OUT="builds/ESPER-Magician-${VERSION}-android.apk"
+OUT="builds/Kybernetics-${VERSION}-android.apk"
 cp "$APK" "$OUT"
 (cd builds && shasum -a 256 "$(basename "$OUT")" > "$(basename "$OUT").sha256")
 echo; echo "APK: $OUT"; cat "$OUT.sha256"
