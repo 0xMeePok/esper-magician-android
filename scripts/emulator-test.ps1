@@ -25,7 +25,9 @@
 # they should.
 #
 # -Apk            the APK to test (default: the newest builds\Kybernetics-*-android*.apk)
-# -Avd            the emulator phone to start if none is running (default Kybernetics_API_37)
+# -Avd            the emulator phone to start if none is running (default Kybernetics_API_36, the
+#                 Android 16 phone, about 3.3 GB of the PC's memory; Kybernetics_API_37, Android
+#                 17, takes about 5 GB but is the one with the Nearby devices permission)
 # -Port           the Wi-Fi mock's port, if something else has 80 (default 80)
 # -Headless       start the emulator without its window
 # -KeepMocks      leave the mock screens running afterwards, for trying things by hand (until
@@ -33,7 +35,7 @@
 # -StopEmulator   close the emulator at the end
 param(
     [string]$Apk,
-    [string]$Avd = 'Kybernetics_API_37',
+    [string]$Avd = 'Kybernetics_API_36',
     [ValidateRange(1, 65535)][int]$Port = 80,
     [switch]$Headless,
     [switch]$KeepMocks,
@@ -66,7 +68,12 @@ function Invoke-Tool([string]$exe, [string[]]$arguments) {
 $adbExe = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 function Invoke-Adb([string[]]$arguments) {
     if ($script:serial) { $arguments = @('-s', $script:serial) + $arguments }
-    Invoke-Tool $adbExe $arguments
+    # adb passes on the phone's UTF-8 (the app writes "170×320"); Windows PowerShell would read it
+    # in the console's code page and print "170├ù320".
+    $encoding = [Console]::OutputEncoding
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+    try { Invoke-Tool $adbExe $arguments }
+    finally { try { [Console]::OutputEncoding = $encoding } catch { } }
 }
 
 # 1. The APK -------------------------------------------------------------------------------------

@@ -3,25 +3,31 @@
 #
 # From the repo folder, in PowerShell or cmd:
 #
-#   scripts\setup-emulator.cmd              Android 17 (API 37), the phone everything is tested on
-#   scripts\setup-emulator.cmd -Api 36      Android 16, to check the app on phones without the
-#                                           Nearby devices permission for the local network
+#   scripts\setup-emulator.cmd              Android 16 (API 36), the everyday test phone: 2.5 GB,
+#                                           which keeps the whole emulator under 4 GB of the PC's
+#                                           memory
+#   scripts\setup-emulator.cmd -Api 37      Android 17, for the Nearby devices permission for the
+#                                           local network. The emulator gives it at least 4 GB, so
+#                                           it takes about 5 GB of the PC's memory in all
 #
 # It installs the emulator and the system image if they're missing (about 1.5 GB each image,
 # into the SDK folder), makes the phone Kybernetics_API_<api> if there isn't one, and sets it up
-# to run well: as little memory as works (4 GB for Android 17, the least the emulator allows for
-# it; 3 GB for Android 16), the PC's graphics card, and the PC's keyboard for typing. Run it
-# again at any time; it only changes what isn't so yet. The phone shows up in Android Studio's
-# Device Manager too, and `emulator -avd <name>` starts it.
+# to run well: as little memory as works, the PC's graphics card, and the PC's keyboard for
+# typing. Run it again at any time; it only changes what isn't so yet. The phone shows up in
+# Android Studio's Device Manager too, and `emulator -avd <name>` starts it.
 #
-# -Api        36 or 37 (default 37)
+# The emulator itself (graphics, the emulated hardware) takes about 1 GB of the PC's memory on
+# top of the phone's. Measured here over a whole emulator-test run: Android 16 with 2.5 GB peaked
+# at 3.3 GB, with 3 GB at 4.2 GB; Android 17 (4 GB) at 5 GB.
+#
+# -Api        36 or 37 (default 36)
 # -Name       the phone's name (default Kybernetics_API_<api>)
-# -RamMB      its memory in MB, 2048 to 4096 (default: 4096 for Android 17, 3072 for 16). The
+# -RamMB      its memory in MB, 2048 to 4096 (default: 2560 for Android 16, 4096 for 17). The
 #             emulator (37.3) runs Android 17 with at least 4096 MB whatever this says, because
 #             of the memory it reserves for each app; Android 16 takes what it's given.
 # -Recreate   delete the phone and make it again, wiping its apps and data
 param(
-    [ValidateSet(36, 37)][int]$Api = 37,
+    [ValidateSet(36, 37)][int]$Api = 36,
     [string]$Name,
     [ValidateRange(2048, 4096)][int]$RamMB,
     [switch]$Recreate
@@ -34,7 +40,7 @@ if (-not $Name) { $Name = "Kybernetics_API_$Api" }
 # Android 17 images get at least 4096 MB from the emulator anyway (it raises hw.ramSize when it
 # starts them), so asking for less would only make config.ini disagree with the phone.
 $minRam = if ($Api -ge 37) { 4096 } else { 2048 }
-if (-not $RamMB) { $RamMB = if ($Api -ge 37) { 4096 } else { 3072 } }
+if (-not $RamMB) { $RamMB = if ($Api -ge 37) { 4096 } else { 2560 } }
 if ($RamMB -lt $minRam) {
     Write-Warning "The emulator runs Android 17 with at least $minRam MB, so $Name gets $minRam MB, not $RamMB."
     $RamMB = $minRam

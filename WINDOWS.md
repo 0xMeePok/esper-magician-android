@@ -185,13 +185,18 @@ Two scripts set it up and test the app in it, both run from the repo folder:
 scripts\setup-emulator.cmd
 ```
 
-installs the emulator and the Android 17 system image if they're missing, makes the phone
-`Kybernetics_API_37`, and sets it up to run well: the PC's graphics card, the PC's keyboard for
-typing, and 4 GB of memory. 4 GB is the least the emulator (37.3) gives an Android 17 phone,
-whatever the settings say; with its own overhead it takes about 4 to 4.5 GB of the PC's memory
-while it runs. `scripts\setup-emulator.cmd -Api 36` makes `Kybernetics_API_36`, an Android 16
-phone with 3 GB, for checking the app on phones without the Nearby devices permission. Run it
-again any time; it only changes what isn't so yet (`-Recreate` wipes and remakes the phone).
+installs the emulator and the Android 16 system image if they're missing, makes the phone
+`Kybernetics_API_36`, and sets it up to run well: the PC's graphics card, the PC's keyboard for
+typing, and 2.5 GB of memory. The emulator takes about 1 GB more for itself, so this phone stays
+under 4 GB of the PC's 16 GB: it peaked at 3.3 GB over a whole test run here.
+
+`scripts\setup-emulator.cmd -Api 37` makes `Kybernetics_API_37`, an Android 17 phone, the only
+one with the Nearby devices permission (TESTING.md, "Android 17 and the Nearby devices
+permission"). It can't be kept under 4 GB: the emulator (37.3) gives an Android 17 phone at least
+4 GB whatever the settings say, so it takes about 5 GB of the PC's memory while it runs. Use it
+(`-Avd Kybernetics_API_37` below) to check that permission, with other big apps closed. Run
+either again any time; it only changes what isn't so yet (`-Recreate` wipes and remakes the
+phone).
 
 ```powershell
 scripts\emulator-test.cmd
@@ -202,9 +207,9 @@ does the rest:
 1. takes the newest APK in `builds\` (or `-Apk <file>`), and signs a copy with the debug key if
    it's unsigned;
 2. starts the three mock screens below, on `127.0.0.1` only;
-3. starts the emulator unless one is running (`-Avd Kybernetics_API_36` for the Android 16 one,
-   `-Headless` for no window), waits for Android to start and then calm down (a just-started
-   emulator is busy for minutes, and apps can stall then);
+3. starts the emulator unless one is running (the Android 16 phone; `-Avd Kybernetics_API_37`
+   for the Android 17 one, `-Headless` for no window), waits for Android to start and then calm
+   down (a just-started emulator is busy for minutes, and apps can stall then);
 4. installs the APK with every permission granted;
 5. runs the autotest twice: the full run against the 1.23.0 mock (all seven kinds of screen,
    brightness, the Wi-Fi set-up with a wrong and then the right password, the log export) must
@@ -254,12 +259,12 @@ hand.
   Manager, or in `scripts\dev-shell.cmd`:
 
   ```powershell
-  emulator -avd Kybernetics_API_37
+  emulator -avd Kybernetics_API_36
   ```
 
-  On an Intel or AMD PC it is an x86_64 phone, which the APK includes. That image is Android
-  17, so allow **Nearby devices** when the app first starts (TESTING.md, "Android 17 and the
-  Nearby devices permission"), or grant it before the autotest:
+  (`Kybernetics_API_37` for the Android 17 one.) On an Intel or AMD PC both are x86_64 phones,
+  which the APK includes. On Android 17, allow **Nearby devices** when the app first starts
+  (TESTING.md, "Android 17 and the Nearby devices permission"), or grant it before the autotest:
 
   ```powershell
   adb shell pm grant io.github.espermagician android.permission.ACCESS_LOCAL_NETWORK
