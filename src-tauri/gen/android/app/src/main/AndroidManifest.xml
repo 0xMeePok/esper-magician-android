@@ -10,6 +10,10 @@
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
+    <!-- Android 17+: apps that target it must hold this to reach anything on the local network
+         (the screen at 192.168.x.x, its hotspot at 192.168.4.1). Without it Android silently
+         drops the app's connections there. Asked for when the app starts (MainActivity.kt). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

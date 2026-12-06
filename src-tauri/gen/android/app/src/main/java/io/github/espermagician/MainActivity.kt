@@ -40,6 +40,11 @@ import java.net.Inet4Address
  *    clipboard, and the smoke test's plan (src/native/android.ts and src/native/autotest.ts).
  */
 class MainActivity : TauriActivity() {
+  private companion object {
+    /** Manifest.permission.ACCESS_LOCAL_NETWORK, new in Android 17 (API 37). */
+    const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+  }
+
   private var webView: WebView? = null
   private var multicastLock: WifiManager.MulticastLock? = null
   private var multicastWanted = false
@@ -63,6 +68,29 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     watchWifi()
+    askForLocalNetwork()
+  }
+
+  /** Android 17's local network permission: "granted", "not granted", or not needed before it. */
+  private fun localNetworkState(): String =
+    if (Build.VERSION.SDK_INT < 37) "not needed before Android 17"
+    else if (ContextCompat.checkSelfPermission(this, LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) "granted"
+    else "not granted"
+
+  /**
+   * On Android 17 and newer, an app that targets it can't reach the local network (the screen, its
+   * hotspot) without ACCESS_LOCAL_NETWORK: connections there just time out. Talking to the screen
+   * is what the app is for, so it asks when it starts.
+   */
+  private fun askForLocalNetwork() {
+    if (localNetworkState() != "not granted") return
+    requestPermissions(arrayOf(LOCAL_NETWORK)) { granted ->
+      if (granted == true) {
+        event("wifi", "local network permission: granted")
+      } else {
+        event("wifi", "local network permission: not granted, so Android blocks every request to your screen. Allow it in Settings → Apps → Kybernetics → Permissions → Nearby devices.", "warn")
+      }
+    }
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -159,6 +187,7 @@ class MainActivity : TauriActivity() {
         .put("ip", wifiAddress() ?: "")
         .put("multicast", multicastLock?.isHeld == true)
         .put("nearbyWifi", nearby)
+        .put("localNetwork", localNetworkState())
         .put("recent", JSONArray(synchronized(recent) { recent.toList() }))
         .toString()
     } catch (error: Throwable) {

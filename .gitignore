@@ -29,6 +29,10 @@ firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/managed_components/
 
+# Unsigned test builds (scripts\build-android.cmd without the signing key): never released
+builds/*-unsigned.apk
+builds/*-unsigned.apk.sha256
+
 # The mock screen's saved pictures
 tools/mock-screen/received/
 __pycache__/

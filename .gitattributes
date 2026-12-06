@@ -1,0 +1,8 @@
+# Keep line endings right whichever machine checks the repo out (Git for Windows turns LF into
+# CRLF by default, which breaks shell scripts run in Git Bash or on a Mac).
+*.sh       text eol=lf
+gradlew    text eol=lf
+*.cmd      text eol=crlf
+*.bat      text eol=crlf
+*.apk      binary
+*.jks      binary

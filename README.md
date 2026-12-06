@@ -101,7 +101,12 @@ All in [`src-tauri/gen/android/app/src/main/`](src-tauri/gen/android/app/src/mai
 - **Permissions** (`AndroidManifest.xml`): `INTERNET`, `ACCESS_NETWORK_STATE`,
   `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, and `NEARBY_WIFI_DEVICES` (marked "never
   for location"; asked for from link → setup, for joining the hotspot from the app later; not
-  used yet).
+  used yet), and `ACCESS_LOCAL_NETWORK`.
+- **Local network permission (Android 17).** Android 17 silently drops an app's connections to
+  local addresses (the screen, its hotspot) unless the app holds `ACCESS_LOCAL_NETWORK`, part
+  of the **Nearby devices** permission. From 0.2.1 the app asks for it at start
+  (`MainActivity.kt`). If it's refused, the App log says so and where to allow it. 0.2.0 doesn't
+  ask, so it can't reach a screen on Android 17.
 - **Plain http** (`res/xml/network_security_config.xml`): allowed, because the screen has no
   https and its address on a home network can be any private address.
 - **`window.EsperAndroid`**: a small bridge from the page to Kotlin for the above, Wi-Fi
@@ -221,7 +226,9 @@ src/                       the page (React 19 + TypeScript), mostly the website'
 src-tauri/                 the Rust side (Tauri 2): http.rs, discovery.rs, files.rs
   gen/android/             the Android project: MainActivity.kt, AndroidManifest.xml, network config, signing
 tools/mock-screen/         the mock screen
-scripts/build-android.sh   build the APK
+scripts/build-android.sh   build the APK (Mac)
+scripts/build-android.cmd  build the APK (Windows; runs build-android.ps1, see WINDOWS.md)
+scripts/dev-shell.cmd      a Windows PowerShell with Node, Rust, Java, adb and the emulator on PATH
 builds/                    the built APK and its SHA-256
 ```
 

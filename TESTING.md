@@ -13,6 +13,8 @@ link → logs. The mock screen also saves every picture it receives so you can l
 - This Mac, with **Android Studio** (you have it, in Applications).
 - The app: `builds/Kybernetics-0.2.0-android.apk` in this repo, or the same file from the
   repo's **Releases** page on GitHub. Its SHA-256 is in the `.sha256` file next to it.
+  **0.2.0 can't reach any screen on Android 17** (API 37), on a phone or in the emulator: see
+  "Android 17 and the Nearby devices permission" below. 0.2.1 fixes that.
 - Python 3, for the mock screen (macOS has it).
 - This repo on your Mac: `~/Desktop/Repos/esper-magician-android`.
 
@@ -94,6 +96,22 @@ Apple Silicon Mac needs).
 Installing with drag-and-drop or `adb` doesn't show Android's "unknown apps" warning; a real
 phone does (see part 5).
 
+### Android 17 and the Nearby devices permission
+
+From Android 17 (API 37) on, an app built for it (this one targets API 37) may only connect to
+addresses on the local network (your screen at `192.168.x.x`, its hotspot at `192.168.4.1`,
+the mock at `10.0.2.2`) if it holds the **Nearby devices** permission
+(`ACCESS_LOCAL_NETWORK`). Without it Android drops the connections silently: every request
+just times out, while the internet still works. Android 16 and older don't ask for it.
+
+0.2.1 asks at start. On Android 17 the first start shows Android's question, in Android's own
+wording for its whole Nearby devices group: "Allow **Kybernetics** to find, connect to, and
+determine the relative position of nearby devices?" Tap **Allow**. (The app doesn't use
+positions; that part of the sentence is about other devices in the group.)
+
+0.2.0 doesn't ask, so on Android 17 it can't reach any screen. The 0.2.0 tests on the Mac ran in
+an Android 16 emulator, which is why it slipped through.
+
 ## 3. Feature checklist (in the emulator)
 
 The dock at the bottom has **index**, **show**, **play** and **link**. Each page has its own
@@ -106,6 +124,16 @@ tabs under the title (for example link has **screen**, **setup** and **logs**).
       bottle) and the cards below.
 - [ ] **Dark mode** switches the whole app to dark and back, and stays after you reopen it.
 - [ ] The dock takes you to each section, and Android's back gesture goes back a page.
+
+**The Nearby devices permission (Android 17 and newer only)**
+
+- [ ] The first start asks "Allow Kybernetics to find, connect to, and determine the relative
+      position of nearby devices?". **Don't allow**: the App log (link → logs) says "local
+      network permission: not granted, so Android blocks every request to your screen…", and
+      **Connect** can't reach `10.0.2.2`.
+- [ ] Android **Settings → Apps → Kybernetics → Permissions → Nearby devices → Allow**, then
+      start the app again: the App log's "network now:" line has `"localNetwork":"granted"`, and
+      **Connect** works.
 
 **Finding the screen (link → screen)**
 
@@ -205,8 +233,10 @@ tabs under the title (for example link has **screen**, **setup** and **logs**).
 - [ ] HomeWiFi with `esper1234` → "Your screen is on HomeWiFi at http://…:8081/", and sends now
       go there.
 - [ ] **Open Wi-Fi settings** opens Android's Wi-Fi settings.
-- [ ] **Allow "Nearby Wi-Fi devices"** shows Android's permission question (Android 13+). The
-      app doesn't need it yet.
+- [ ] **Allow "Nearby Wi-Fi devices"** shows Android's permission question (Android 13 to 16).
+      The app doesn't need it yet. On Android 17 it is in the same Nearby devices group as the
+      permission the app asks for at start, so once that is allowed Android may grant this one
+      without asking.
 - [ ] The password never appears in either log.
 
 **Android's own log**
@@ -223,7 +253,14 @@ changed.)
 **Automatic smoke test (optional)**
 
 With the first two mocks running (restart the set-up mock first if it has already joined), this
-makes the app press its own buttons and report:
+makes the app press its own buttons and report. On Android 17, allow Nearby devices first
+(tap **Allow** once, or grant it from Terminal as below; `adb install -r -g` also grants it).
+Without it every step fails with "couldn't connect to 10.0.2.2". Android 16 and older don't
+know this permission, so skip the `pm grant` line there.
+
+```bash
+adb shell pm grant io.github.espermagician android.permission.ACCESS_LOCAL_NETWORK
+```
 
 ```bash
 adb shell am start -S -n io.github.espermagician/.MainActivity --es autotest '{"discovery":8,"screen":"10.0.2.2","send":["callout","upload","gif","text","shots","forehead","bottle"],"brightness":60,"setup":"10.0.2.2:8081","exportLogs":true}'
@@ -277,6 +314,8 @@ App log says "requests go over Wi-Fi … even if it has no internet").
    **Settings**, turn on **Allow from this source**, go back, **Install**.
 3. **Google Play Protect** may warn that it doesn't know this app or developer. Tap **More
    details → Install anyway** (wording varies by phone).
+   On Android 17, the app's first start asks about **nearby devices**: tap **Allow**, or it
+   can't reach your screen (see "Android 17 and the Nearby devices permission" in part 2).
 4. Or, with **USB debugging** on (Settings → About phone → tap **Build number** 7 times →
    System → Developer options → USB debugging), plug the phone in and run
    `adb install -r builds/Kybernetics-0.2.0-android.apk`. (That cable only puts the app on the
