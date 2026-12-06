@@ -280,7 +280,9 @@ the results; WINDOWS.md part 4.)
 
 Your test screen is `esper-49f5c0` (`ESPER-49F5C0`), at `192.168.0.16` on your home Wi-Fi, with
 player **1.4.0**: it takes pictures, GIFs and the callout. Text designs and games need a newer
-player built with Wi-Fi on (README, "Your screen's player decides what it can take").
+player built with Wi-Fi on (README, "Your screen's player decides what it can take"):
+[`firmware/`](firmware/) has 1.23.0 built that way for each board, installed over USB from a
+computer. None of those has run on a board yet, so the first install is also their first test.
 
 **From the emulator, on your Wi-Fi**
 
