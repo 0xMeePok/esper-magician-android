@@ -36,3 +36,6 @@ builds/*-unsigned.apk.sha256
 # The mock screen's saved pictures
 tools/mock-screen/received/
 __pycache__/
+
+# scripts\emulator-test.cmd's results: logs, screenshots and debug-signed copies of test APKs
+test-results/

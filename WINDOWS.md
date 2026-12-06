@@ -9,8 +9,8 @@ done on 6 December 2026.
 | App | Repo | State |
 | --- | --- | --- |
 | Android | this one | **0.2.0** released (Releases page, and `builds/`), SHA-256 `da79b8e3…2b25`. Tested on the Mac in an Android 16 emulator; **it can't reach any screen on Android 17** (below). **0.2.1** fixes that: it builds on Windows with `scripts\build-android.cmd` and passed the autotest in an Android 17 emulator here, but it isn't released yet: that needs the signing key on this PC (part 1). |
-| iPhone | [`kybernetics-ios`](https://github.com/0xMeePok/kybernetics-ios) | All code and the Xcode project are done. **Never built**: building needs Xcode, which only runs on a Mac. |
-| macOS | [`esper-magician-macos`](https://github.com/0xMeePok/esper-magician-macos) | Being ported to Kybernetics 0.2.0 (branch `kybernetics-port`). A Mac app can only be built on a Mac, or on GitHub's Macs (Actions). |
+| iPhone | [`kybernetics-ios`](https://github.com/0xMeePok/kybernetics-ios) | All code and the Xcode project are done. **Never built yet**: Xcode only runs on a Mac, so it builds and runs in the iPhone Simulator on GitHub's Macs (Actions; its TESTING.md parts 6 and 7). Those workflows wait for the GitHub CLI's `workflow` permission (part 5). |
+| macOS | [`esper-magician-macos`](https://github.com/0xMeePok/esper-magician-macos) | Not continued: the iPhone app is wanted instead. The half-done port stays on its branch `kybernetics-port`. |
 
 **The Android 17 problem.** Apps that target Android 17 (API 37), as this one does, need the
 new `ACCESS_LOCAL_NETWORK` permission (part of **Nearby devices**) to connect to anything on the
@@ -55,8 +55,9 @@ people would have to uninstall it first.
 
 ## 2. Install the tools
 
-You don't need Android Studio or Visual Studio: the command-line tools are enough. Everything
-big can live on another drive; this PC keeps it all in `E:\dev`.
+You don't need Android Studio or Visual Studio to build and test: the command-line tools are
+enough (Android Studio, which this PC has too, is step 9). Everything big can live on another
+drive; this PC keeps it all in `E:\dev`.
 
 1. **Git for Windows** and the **GitHub CLI** (`winget install Git.Git GitHub.cli`), then
    `gh auth login` and clone the repos.
@@ -93,6 +94,44 @@ big can live on another drive; this PC keeps it all in `E:\dev`.
    (**Turn Windows features on or off**, or
    `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform` as administrator),
    then restart.
+9. **Android Studio** (optional): Google's own app around the same SDK, for its Device Manager
+   (start, stop and wipe the emulator phones), Logcat window and layout inspector. This PC has
+   2026.2.2 ("Rabbit 2") unzipped from the zip on <https://developer.android.com/studio> (the
+   "no .exe installer" download) into `E:\dev\android-studio`, so nothing lands on C:. To keep
+   its settings and caches off C: too, and skip its first-run wizard (which would download a
+   second SDK to C:):
+
+   - `E:\dev\android-studio-data\studio.properties`, with the `STUDIO_PROPERTIES` environment
+     variable pointing at it, and the same lines at the end of
+     `E:\dev\android-studio\bin\idea.properties` (Android Studio reads that one however it's
+     started):
+
+     ```properties
+     idea.config.path=E:/dev/android-studio-data/config
+     idea.system.path=E:/dev/android-studio-data/system
+     idea.plugins.path=E:/dev/android-studio-data/plugins
+     idea.log.path=E:/dev/android-studio-data/log
+     disable.android.first.run=true
+     ANDROID_USER_HOME=E:\\dev\\android-user
+     ANDROID_AVD_HOME=E:\\dev\\android-user\\avd
+     ```
+
+   - `E:\dev\android-studio-data\config\options\android.sdk.path.xml`, so it uses
+     `E:\dev\android-sdk`:
+
+     ```xml
+     <application>
+       <component name="AndroidSdkPathStore">
+         <option name="androidSdkAbsolutePath" value="E:\dev\android-sdk" />
+       </component>
+     </application>
+     ```
+
+   - A Start menu shortcut to `E:\dev\android-studio\bin\studio64.exe`.
+
+   It opens on its welcome screen; **More Actions → Virtual Device Manager** lists the emulator
+   phones from part 4. Opening this repo's `src-tauri\gen\android` folder in it isn't needed:
+   `scripts\build-android.cmd` builds the APK.
 
 The environment variables this PC uses (user-level, set once):
 
@@ -108,6 +147,7 @@ The environment variables this PC uses (user-level, set once):
 | `npm_config_cache` | `E:\dev\npm-cache` | npm's downloads |
 | `ESPER_ANDROID_SIGNING` | `E:\dev\.esper-magician\android-signing.properties` | signing |
 | `JAVA_HOME` | `C:\Program Files\Java\jdk-17` | Java |
+| `STUDIO_PROPERTIES` | `E:\dev\android-studio-data\studio.properties` | Android Studio's folders (step 9) |
 
 ## 3. Build the APK
 
@@ -136,6 +176,54 @@ For everything else (`npm test`, `adb`, `emulator`, the mock screen), open
 
 ## 4. Test
 
+### In the emulator, in one command
+
+Google's Android emulator (part of the SDK, the same one Android Studio runs) is the test phone.
+Two scripts set it up and test the app in it, both run from the repo folder:
+
+```powershell
+scripts\setup-emulator.cmd
+```
+
+installs the emulator and the Android 17 system image if they're missing, makes the phone
+`Kybernetics_API_37`, and sets it up to run well: the PC's graphics card, the PC's keyboard for
+typing, and 4 GB of memory. 4 GB is the least the emulator (37.3) gives an Android 17 phone,
+whatever the settings say; with its own overhead it takes about 4 to 4.5 GB of the PC's memory
+while it runs. `scripts\setup-emulator.cmd -Api 36` makes `Kybernetics_API_36`, an Android 16
+phone with 3 GB, for checking the app on phones without the Nearby devices permission. Run it
+again any time; it only changes what isn't so yet (`-Recreate` wipes and remakes the phone).
+
+```powershell
+scripts\emulator-test.cmd
+```
+
+does the rest:
+
+1. takes the newest APK in `builds\` (or `-Apk <file>`), and signs a copy with the debug key if
+   it's unsigned;
+2. starts the three mock screens below, on `127.0.0.1` only;
+3. starts the emulator unless one is running (`-Avd Kybernetics_API_36` for the Android 16 one,
+   `-Headless` for no window), waits for Android to start and then calm down (a just-started
+   emulator is busy for minutes, and apps can stall then);
+4. installs the APK with every permission granted;
+5. runs the autotest twice: the full run against the 1.23.0 mock (all seven kinds of screen,
+   brightness, the Wi-Fi set-up with a wrong and then the right password, the log export) must
+   end with 0 problems; against the 1.4.0 mock, text, shots, forehead and bottle must each be
+   refused as "too old" and the rest must arrive.
+
+It prints every autotest line and "Both runs came out as they should." (exit code 0), and saves
+the autotest lines, the whole logcat, a screenshot after each run, the mocks' logs and
+`summary.txt` in `test-results\<time>-<phone>\` (git ignores it). If Android reports the app or
+the phone's System UI "not responding" during a run, it says so as a warning. The emulator stays
+open afterwards; `-StopEmulator` closes it, `-KeepMocks` leaves the mocks running for trying
+things by hand.
+
+What it doesn't cover: the Nearby devices **dialog** itself (granted at install), Bonjour (the
+mocks run with `--no-mdns`), and anything judged by eye. TESTING.md's checklist covers those by
+hand.
+
+### By hand
+
 [TESTING.md](TESTING.md) still applies, with these differences on Windows:
 
 - Run `python` instead of `python3`, from the repo folder, with `\` in paths.
@@ -162,10 +250,10 @@ For everything else (`npm test`, `adb`, `emulator`, the mock screen), open
   and the emulator may still not see it through the PC.)
 - If something else already uses port 80 on the PC, start the mock with `--port 8080` and use
   `10.0.2.2:8080` in the app.
-- Make the emulator phone without Android Studio, in `scripts\dev-shell.cmd`:
+- Start the emulator phone (made by `scripts\setup-emulator.cmd`) from Android Studio's Device
+  Manager, or in `scripts\dev-shell.cmd`:
 
   ```powershell
-  avdmanager create avd -n Kybernetics_API_37 -k "system-images;android-37.0;google_apis;x86_64" -d medium_phone
   emulator -avd Kybernetics_API_37
   ```
 
@@ -198,13 +286,33 @@ For everything else (`npm test`, `adb`, `emulator`, the mock screen), open
   `adb pull /sdcard/s.png`: `adb exec-out screencap -p > s.png` comes out damaged in Windows
   PowerShell.
 
-## 5. iPhone and macOS need a Mac
+## 5. The iPhone app
 
-Xcode and the iPhone Simulator only run on macOS, so the iPhone app can't be built or run on
-Windows. When a Mac with about 25 GB free is available again, `kybernetics-ios`'s TESTING.md walks
-through installing Xcode, building for the Simulator, and putting the app on your own iPhone
-with a free Apple ID.
+Apple's official way to run an iPhone app without an iPhone is the **iPhone Simulator** in
+Xcode. Xcode only runs on macOS, and Apple's licence only allows macOS on Apple hardware, so there
+is no iPhone emulator for Windows (none official, and the unofficial ones don't run real apps
+like this one). `kybernetics-ios` therefore builds and tests on **GitHub's Macs**, started by
+hand from its Actions tab:
 
-The Mac app's code can be changed and tested here (`npm test`, `npm run build`), but the DMG
-needs a Mac. Without one, GitHub's Macs can build it: `esper-magician-macos` has a workflow for
-that, started by hand from the Actions tab, and it uses the account's Actions minutes.
+- **Build iOS** (`build-ios.yml`): the unsigned iPhone app (`.ipa`), which Sideloadly on this PC
+  signs with a free Apple ID and puts on your iPhone (its TESTING.md part 6).
+- **Test iOS in the Simulator** (`test-ios-simulator.yml`): builds the Simulator app and runs
+  the same autotest as `emulator-test.cmd` above, in an iPhone Simulator, against the mocks
+  (its TESTING.md part 7).
+
+Both cost Mac minutes: 10 times the clock in a private repo, against the account's Actions
+allowance (2,000 minutes a month on the free plan, so about 200 Mac minutes; a run is roughly 15
+to 30 minutes).
+
+**Before they can run**, the workflow files have to reach GitHub, and the GitHub CLI on this PC
+isn't allowed to push workflow files yet. Give it that permission once (it opens the browser to
+confirm):
+
+```powershell
+& "C:\Program Files\GitHub CLI\gh.exe" auth refresh -h github.com -s workflow
+```
+
+then push `kybernetics-ios` (`git push` in its folder).
+
+On a Mac with about 25 GB free, `kybernetics-ios`'s TESTING.md parts 1 to 5 walk through Xcode,
+the Simulator and a free Apple ID directly.

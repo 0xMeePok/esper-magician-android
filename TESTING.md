@@ -4,6 +4,10 @@ This walks you through testing every feature of the app on your Mac, in the **An
 Emulator** that comes with Android Studio, against a **mock screen** that runs on your Mac,
 and then with your real screen and a real phone.
 
+**On Windows**, see [WINDOWS.md](WINDOWS.md) part 4 for the differences. There
+`scripts\setup-emulator.cmd` makes the emulator phone, and `scripts\emulator-test.cmd` runs the
+automatic smoke test below (both runs, with the mocks) in one command.
+
 Your screen's display is dark, so don't judge by the glass. Judge by what the app shows: the
 screen's answers (`/info`), its log, the CRC check, and **What the screen reported** under
 link → logs. The mock screen also saves every picture it receives so you can look at it.
@@ -269,7 +273,8 @@ adb shell am start -S -n io.github.espermagician/.MainActivity --es autotest '{"
 Then `adb logcat -d | grep autotest`. Each send says "the screen's log reports the same CRC",
 and it ends with `autotest: finished with 0 problems`. With `"screen":"10.0.2.2:8082"` instead,
 text, shots, forehead and bottle report the "too old" message: that is the right answer for a
-1.4.0 player.
+1.4.0 player. (On Windows, `scripts\emulator-test.cmd` does all of this, both runs, and checks
+the results; WINDOWS.md part 4.)
 
 ## 4. Test with your real screen
 
