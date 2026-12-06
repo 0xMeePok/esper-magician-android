@@ -9,7 +9,7 @@ done on 6 December 2026.
 | App | Repo | State |
 | --- | --- | --- |
 | Android | this one | **0.2.0** released (Releases page, and `builds/`), SHA-256 `da79b8e3…2b25`. Tested on the Mac in an Android 16 emulator; **it can't reach any screen on Android 17** (below). **0.2.1** fixes that: it builds on Windows with `scripts\build-android.cmd` and passed the autotest in an Android 17 emulator here, but it isn't released yet: that needs the signing key on this PC (part 1). |
-| iPhone | [`kybernetics-ios`](https://github.com/0xMeePok/kybernetics-ios) | All code and the Xcode project are done. **Never built yet**: Xcode only runs on a Mac, so it builds and runs in the iPhone Simulator on GitHub's Macs (Actions; its TESTING.md parts 6 and 7). Those workflows wait for the GitHub CLI's `workflow` permission (part 5). |
+| iPhone | [`kybernetics-ios`](https://github.com/0xMeePok/kybernetics-ios) | All code and the Xcode project are done. **Never built yet**: Xcode only runs on a Mac, so it builds and runs in the iPhone Simulator on GitHub's Macs (Actions; its TESTING.md parts 6 and 7). The repo is public, so those runs are free, but on 6 Dec GitHub wouldn't start them: the account was locked over a billing issue (part 5). |
 | macOS | [`esper-magician-macos`](https://github.com/0xMeePok/esper-magician-macos) | Not continued: the iPhone app is wanted instead. The half-done port stays on its branch `kybernetics-port`. |
 
 **The Android 17 problem.** Apps that target Android 17 (API 37), as this one does, need the
@@ -300,19 +300,24 @@ hand from its Actions tab:
   the same autotest as `emulator-test.cmd` above, in an iPhone Simulator, against the mocks
   (its TESTING.md part 7).
 
-Both cost Mac minutes: 10 times the clock in a private repo, against the account's Actions
-allowance (2,000 minutes a month on the free plan, so about 200 Mac minutes; a run is roughly 15
-to 30 minutes).
+`kybernetics-ios` is public (since 6 December), so both run free, Macs included; a run is
+roughly 15 to 30 minutes. (A private repo would pay 10 of the account's monthly Actions minutes
+for each Mac minute.) Start one from the repo's Actions tab, or:
 
-**Before they can run**, the workflow files have to reach GitHub, and the GitHub CLI on this PC
-isn't allowed to push workflow files yet. Give it that permission once (it opens the browser to
-confirm):
+```powershell
+gh workflow run test-ios-simulator.yml --repo 0xMeePok/kybernetics-ios
+```
+
+**Not running yet:** on 6 December GitHub refused to start them with "the job was not started
+because your account is locked due to a billing issue". That stops all Actions, public repos too,
+until **Settings → Billing and plans** on GitHub is sorted out.
+
+Pushing workflow files needs the GitHub CLI's `workflow` permission, which this PC's login has
+had since 6 December. On another PC, give it once (it opens the browser to confirm):
 
 ```powershell
 & "C:\Program Files\GitHub CLI\gh.exe" auth refresh -h github.com -s workflow
 ```
-
-then push `kybernetics-ios` (`git push` in its folder).
 
 On a Mac with about 25 GB free, `kybernetics-ios`'s TESTING.md parts 1 to 5 walk through Xcode,
 the Simulator and a free Apple ID directly.
