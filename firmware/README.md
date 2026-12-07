@@ -7,9 +7,9 @@ each board the website builds for:
 
 | Folder | Board | Chip | Player |
 | --- | --- | --- | --- |
-| `esper-1.9-wifi/devkit-38/` | ESP32 DevKit 38-pin (BLK on GPIO 32) | ESP32 | 943,232 bytes |
-| `esper-1.9-wifi/devkit-30/` | ESP32 DevKit 30-pin USB-C (BLK on GPIO 17) | ESP32 | 943,232 bytes |
-| `esper-1.9-wifi/c3-mini/` | ESP32-C3 Super Mini (BLK on GPIO 5) | ESP32-C3 | 986,160 bytes |
+| `esper-1.9-wifi/devkit-38/` | ESP32 DevKit 38-pin (BLK on GPIO 32) | ESP32 | 943,504 bytes |
+| `esper-1.9-wifi/devkit-30/` | ESP32 DevKit 30-pin USB-C (BLK on GPIO 17) | ESP32 | 943,504 bytes |
+| `esper-1.9-wifi/c3-mini/` | ESP32-C3 Super Mini (BLK on GPIO 5) | ESP32-C3 | 986,464 bytes |
 
 Each folder has the bootloader, partition table, `ota_data_initial.bin` and the player, and a
 `manifest.json` in the website's format (each file's offset, size and SHA-256), marked
@@ -28,8 +28,9 @@ own settings for each board (`firmware/sdkconfig.defaults` and `sdkconfig.board.
 
 - **A QR code to join its hotspot** ([`patches/setup-qr-code.patch`](patches/setup-qr-code.patch),
   this app's one change to the source). While the `ESPER-XXXXXX` hotspot is on and nothing has
-  been sent to the screen, it shows "SCAN TO JOIN", a QR code, the hotspot's name and "NO
-  PASSWORD" in place of the colour test card. A phone's camera reads the code
+  been sent to the screen, it shows the header "For SetUp" along the top, then "SCAN TO JOIN", a
+  QR code, the hotspot's name and "NO PASSWORD", in place of the colour test card: on its first
+  set-up and any time after that it's back in set-up mode. A phone's camera reads the code
   (`WIFI:T:nopass;S:ESPER-XXXXXX;;`) and joins the hotspot in one tap. Once it joins your Wi-Fi
   and the hotspot goes off, it's the test card again, and a picture always shows over both. The
   screen makes the code itself (version 3, 29 by 29, medium error correction, `setup_card.c`) and
@@ -129,11 +130,14 @@ website's layout back too.
   `417e8345…7129e65`.
 - **With the QR code** (`setup-qr-code.patch`), all three build with no warnings, and the patch
   applies to the website at 3d72f51. Their players' SHA-256s are in `SHA256SUMS`.
-- **The C3 build with the QR code runs on a real C3** (7 Dec, on the Windows PC; player SHA-256
+- **The C3 build with the QR code (before the "For SetUp" header) ran on a real C3** (7 Dec, on the Windows PC; player SHA-256
   `f037afd8…f83c5df5`). Wiped (`scripts\usb-test.cmd -Fresh`), it shows the test card, opens
   `ESPER-118AC0` and, 0.4 s later, draws the QR code. The code it logged is the one `uqr` makes
   for `WIFI:T:nopass;S:ESPER-118AC0;;`, module for module, and with the same mask
   (`src/flash/setupQr.test.ts` keeps that line).
+- **With the "For SetUp" header** (the builds here now), all three build with no warnings, and
+  the header leaves the code itself as it was (the same rows for the same name). This build hasn't
+  been on a board yet.
 - **The two DevKit builds haven't run on a board yet**, so their first install is also their
   first test.
 

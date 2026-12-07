@@ -87,11 +87,13 @@ and the screen): Android **Settings → Apps → Kybernetics → Storage → Cle
       screen**, **It’s already on my Wi-Fi** and, on a phone that can use USB devices, **It’s
       plugged into this phone**. No dock: no other page until set-up is done, whatever link
       opened the app.
-- [ ] The picture of a new screen shows "SCAN TO JOIN", a QR code, `ESPER-XXXXXX` and "NO
-      PASSWORD", as the real screen draws it.
+- [ ] The picture of a new screen shows the header "For SetUp" over a thin rule, then "SCAN TO
+      JOIN", a QR code, `ESPER-XXXXXX` and "NO PASSWORD", as the real screen draws it.
 - [ ] **Set up my screen** → step 1, *power*: the QR code. The screen shows the colour test card
-      for a moment, then, once its hotspot is on, "SCAN TO JOIN", a QR code, its name (for
-      example `ESPER-118AC0`) and "NO PASSWORD". **It’s showing a QR code**.
+      for a moment, then, once its hotspot is on, "For SetUp" along the top, "SCAN TO JOIN", a QR
+      code, its name (for example `ESPER-118AC0`) and "NO PASSWORD". **It’s showing a QR code**.
+      The same shows whenever the screen is back in set-up (set-up again from the plug, after
+      `-Fresh`).
 - [ ] Point a phone's camera at the screen's QR code (an iPhone's Camera, or Android's camera or
       Google Lens): it offers to join `ESPER-118AC0`, and joins with one tap.
 - [ ] Step 2, *its wi-fi*. The app asks for **Nearby devices** (Android 13 and newer) or

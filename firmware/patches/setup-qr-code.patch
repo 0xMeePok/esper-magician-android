@@ -86,10 +86,10 @@ index 637d525..471c975 100644
      }
 diff --git a/main/setup_card.c b/main/setup_card.c
 new file mode 100644
-index 0000000..386a3ff
+index 0000000..eeb6bfa
 --- /dev/null
 +++ b/main/setup_card.c
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,483 @@
 +// See setup_card.h. The QR code encoder follows Project Nayuki's QR Code
 +// generator (MIT licence), cut down to the one size and level used here.
 +#include "setup_card.h"
@@ -463,6 +463,18 @@ index 0000000..386a3ff
 +
 +static const uint8_t DASH[7] = {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00};
 +
++// The few small letters the header needs ("For SetUp"); any other small letter is drawn as a capital.
++static const struct {
++    char c;
++    uint8_t dots[7];
++} SMALL[] = {
++    {'e', {0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E}},
++    {'o', {0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E}},
++    {'p', {0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10}},
++    {'r', {0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10}},
++    {'t', {0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06}},
++};
++
 +// The dots for a letter, or NULL for a space (or anything the font hasn't).
 +static const uint8_t *glyph(char c)
 +{
@@ -471,6 +483,11 @@ index 0000000..386a3ff
 +    }
 +    if (c >= 'A' && c <= 'Z') {
 +        return LETTERS[c - 'A'];
++    }
++    for (size_t i = 0; i < sizeof(SMALL) / sizeof(SMALL[0]); i++) {
++        if (SMALL[i].c == c) {
++            return SMALL[i].dots;
++        }
 +    }
 +    if (c >= 'a' && c <= 'z') {
 +        return LETTERS[c - 'a'];
@@ -513,8 +530,9 @@ index 0000000..386a3ff
 +    int mask = setup_qr_encode(text, rows);
 +    ESP_RETURN_ON_FALSE(mask >= 0, ESP_ERR_INVALID_SIZE, TAG, "name too long for the QR code");
 +
-+    // The code with four light modules round it, as the standard asks, as big
-+    // as the screen allows; "SCAN TO JOIN" over it, the name and "NO PASSWORD" under it.
++    // "For SetUp" along the top, over a rule. Below, the code with four light
++    // modules round it, as the standard asks, as big as the screen allows;
++    // "SCAN TO JOIN" over it, the name and "NO PASSWORD" under it.
 +    const int w = BOARD_LCD_WIDTH, h = BOARD_LCD_HEIGHT;
 +    const int module = (w < h ? w : h) / (N + 8);
 +    const int side = module * (N + 8);
@@ -522,6 +540,8 @@ index 0000000..386a3ff
 +    int y = (h - (line + gap + side + gap + line + gap / 2 + 7)) / 2;
 +
 +    ESP_RETURN_ON_ERROR(screen_fill(BLACK), TAG, "fill");
++    ESP_RETURN_ON_ERROR(words("For SetUp", 16, scale, WHITE), TAG, "header");
++    ESP_RETURN_ON_ERROR(screen_fill_rect(12, 16 + line + 8, w - 24, 1, GREY), TAG, "rule");
 +    ESP_RETURN_ON_ERROR(words("SCAN TO JOIN", y, scale, WHITE), TAG, "title");
 +    y += line + gap;
 +    const int x0 = (w - side) / 2;

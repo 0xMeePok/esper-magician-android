@@ -280,6 +280,10 @@ function SetupScreen({ label, name }: { label: string; name?: string }) {
       <div className="onboarding__bezel" aria-hidden="true">
         <svg className="onboarding__setup-card" viewBox="0 0 170 320" shapeRendering="crispEdges">
           <rect width="170" height="320" fill="#000000" />
+          <text x="85" y={16 + 12} textAnchor="middle" className="onboarding__setup-text">
+            For SetUp
+          </text>
+          <rect x="12" y={16 + 14 + 8} width="146" height="1" fill="#a0a0a0" />
           <text x="85" y={top + 12} textAnchor="middle" className="onboarding__setup-text">
             SCAN TO JOIN
           </text>
