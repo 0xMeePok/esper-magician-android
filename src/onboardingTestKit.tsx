@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
 import App from './App.tsx'
 import type { SetupDriver, SetupStatus } from './flash/setup.ts'
-import { nativeDriver, type FlashDriver } from './flash/useFlash.ts'
+import { browserDriver, type FlashDriver } from './flash/useFlash.ts'
 
 /** What onboarding.test.tsx and onboardingAndroid.test.tsx share: mounting, clicking, typing, fakes. */
 
@@ -119,7 +119,7 @@ export function fakeSetup(states: Array<Partial<SetupStatus>>): SetupDriver {
 export function fakeFlash(missesFirst = 0): FlashDriver {
   let misses = missesFirst
   return {
-    ...nativeDriver,
+    ...browserDriver,
     findScreen: vi.fn(async (url: string) => {
       record('findScreen', url)
       if (misses-- > 0) throw new Error('no answer yet')

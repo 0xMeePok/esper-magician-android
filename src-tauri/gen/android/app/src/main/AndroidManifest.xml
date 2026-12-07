@@ -23,6 +23,9 @@
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
+    <!-- Sending over USB to a screen plugged into the phone (UsbSerial.kt). Phones without a USB
+         host can still install the app and send over Wi-Fi. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <application
         android:icon="@mipmap/ic_launcher"

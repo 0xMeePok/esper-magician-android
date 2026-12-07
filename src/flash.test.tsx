@@ -4,19 +4,17 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.tsx'
+import { BOARD_STORAGE_KEY } from './boards.ts'
 import { FLASH_COPY } from './flash/copy.ts'
 import { DEVICE_STORAGE_KEY, readKnownDevice } from './flash/deviceStore.ts'
-import { readMediaHeader } from './flash/mediaImage.ts'
-import { reloadScreens, rememberScreen, SEND_TO_STORAGE_KEY, SCREENS_STORAGE_KEY } from './flash/screens.ts'
-import { setSetupDriver, type SetupDriver, type SetupStatus } from './flash/setup.ts'
-import { nativeDriver, setFlashDriver, type FlashDriver } from './flash/useFlash.ts'
+import { parseClock } from './clock/clockCore.ts'
+import { resetExampleTurn } from './exampleTurn.ts'
+import { CLOCK_TYPE, readMediaHeader } from './flash/mediaImage.ts'
+import type { PlayerKind } from './flash/firmware.ts'
+import { browserDriver, setFlashDriver, type FlashDriver } from './flash/useFlash.ts'
+import { UsbError } from './flash/usb.ts'
 import { WifiError } from './flash/wifi.ts'
-import { clearAppLog, formatAppLog } from './native/appLog.ts'
 
-/**
- * The app's flows, Wi-Fi only: sending from a page (to one screen or several), finding the
- * screen (link → screen), its log (link → logs) and setting up its Wi-Fi (link → setup).
- */
 class FakeImage {
   onload: (() => void) | null = null
   onerror: (() => void) | null = null
@@ -33,28 +31,94 @@ class FakeImage {
 }
 
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9])
+const PORT = { getInfo: () => ({ usbVendorId: 0x10c4 }) } as unknown as SerialPort
 const URLS = ['http://192.168.1.23/', 'http://esper-a1b2c3.local/']
-const INFO = { firmware: 'ESPER player', version: '1.23.0', hostname: 'esper-a1b2c3', screen: { width: 170, height: 320 }, capacity: 2293760 }
 
 let root: Root | null = null
 let calls: Record<string, unknown[][]>
 
 type Fakes = {
-  sendToScreen?: FlashDriver['sendToScreen']
+  usb?: boolean
+  port?: SerialPort | null
+  waitForPlayer?: () => Promise<string[]>
+  joinWifi?: (ssid: string, password: string) => Promise<string[]>
+  write?: FlashDriver['writeOverUsb']
+  sendOverWifi?: FlashDriver['sendOverWifi']
+  sendInPage?: FlashDriver['sendInPage']
   findScreen?: FlashDriver['findScreen']
   readLog?: FlashDriver['readLog']
+  /** What the fake screen prints once its port is opened, as a real one would. */
+  boardOutput?: (sent: { crc32: number; length: number } | null) => string
+  /** Which player the screen says it runs before a USB send (the app has both); null: it doesn't say. */
+  kind?: PlayerKind | null
 }
 
-function record(name: string, ...args: unknown[]) {
-  calls[name] = [...(calls[name] ?? []), args]
-}
+/** The last picture handed to the fake flasher, read back from its header. */
+let lastSent: { crc32: number; length: number } | null = null
 
 function fakeDriver(fakes: Fakes = {}): FlashDriver {
+  const record = (name: string, ...args: unknown[]) => {
+    calls[name] = [...(calls[name] ?? []), args]
+  }
   return {
-    ...nativeDriver,
+    ...browserDriver,
+    hasWebSerial: () => fakes.usb ?? true,
+    choosePort: async () => {
+      record('choosePort')
+      return fakes.port === undefined ? PORT : fakes.port
+    },
+    playerKind: async (port, onText) => {
+      record('playerKind', port)
+      if (fakes.kind === 'link') onText(new TextEncoder().encode('I (400) esper: Wi-Fi off in this build: send pictures over USB\r\n'))
+      return fakes.kind ?? null
+    },
+    loadFirmware: async (board, kind) => {
+      record('loadFirmware', board)
+      record('firmwareKind', kind)
+      return {
+        manifest: { name: 'ESPER player', version: '1.1.0', board, mediaOffset: 0x1d0000, builds: [{ chipFamily: 'ESP32', parts: [] }] },
+        chipFamily: 'ESP32',
+        parts: [
+          { data: new Uint8Array(10), address: 0x1000 },
+          { data: new Uint8Array(3), address: 0x8000 },
+          { data: new Uint8Array(20), address: 0x10000 },
+        ],
+      }
+    },
     prepareDeviceAsset: async (source, screen, budget) => {
       record('prepare', source, screen, budget)
       return { kind: 'jpeg', bytes: JPEG, strength: 'light' }
+    },
+    writeOverUsb:
+      fakes.write ??
+      (async (port, firmware, onProgress, onLog) => {
+        record('write', port, firmware.parts)
+        const header = readMediaHeader(firmware.parts.at(-1)!.data)
+        lastSent = header && { crc32: header.crc32, length: header.length }
+        onLog?.('Chip is ESP32-D0WD-V3 (revision v3.1)\n')
+        onProgress(0.5)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        onProgress(1)
+      }),
+    openImprov: async (port, options) => {
+      record('openImprov', port, options.restart)
+      if (fakes.boardOutput) options.onText?.(new TextEncoder().encode(fakes.boardOutput(lastSent)))
+      return {
+        restart: async () => record('restart'),
+        waitForPlayer: fakes.waitForPlayer ?? (async () => []),
+        joinWifi:
+          fakes.joinWifi ??
+          (async (ssid: string, password: string) => {
+            record('joinWifi', ssid, password)
+            return URLS
+          }),
+        close: async () => record('closeImprov'),
+        sendLine: async (text: string) => record('sendLine', text),
+      }
+    },
+    openScreenWindow: () => {
+      record('openWindow')
+      return { closed: false, close: () => record('closeWindow') } as unknown as Window
     },
     readLog:
       fakes.readLog ??
@@ -66,14 +130,18 @@ function fakeDriver(fakes: Fakes = {}): FlashDriver {
       fakes.findScreen ??
       (async (url) => {
         record('findScreen', url)
-        return { url, localUrl: 'http://esper-49f5c0.local/', info: { ...INFO, hostname: 'esper-49f5c0' } }
+        return { url, localUrl: 'http://esper-49f5c0.local/' }
       }),
-    sendToScreen:
-      fakes.sendToScreen ??
-      (async (device, image, screen, onProgress) => {
-        record('sendToScreen', device, image, screen)
-        onProgress?.(0.5)
-        return { base: device.url, info: INFO }
+    sendInPage:
+      fakes.sendInPage ??
+      (async (device, image, screen) => {
+        record('sendInPage', device, image, screen)
+      }),
+    sendOverWifi:
+      fakes.sendOverWifi ??
+      (async (_popup, device, image, screen, onProgress) => {
+        record('sendOverWifi', device, image, screen)
+        onProgress(0.4)
       }),
   }
 }
@@ -82,9 +150,10 @@ beforeEach(() => {
   document.body.innerHTML = ''
   globalThis.indexedDB = new IDBFactory()
   localStorage.clear()
-  reloadScreens()
-  clearAppLog()
+  resetExampleTurn()
+  localStorage.setItem(BOARD_STORAGE_KEY, 'devkit-30')
   calls = {}
+  lastSent = null
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   vi.stubGlobal('Image', FakeImage)
 })
@@ -94,10 +163,10 @@ afterEach(() => {
     act(() => root?.unmount())
     root = null
   }
-  window.history.replaceState(null, '', '/pictures')
   setFlashDriver()
-  setSetupDriver()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  window.history.replaceState(null, '', '/pictures')
 })
 
 async function settle(ms = 40) {
@@ -106,7 +175,8 @@ async function settle(ms = 40) {
   })
 }
 
-async function mount(path = '/pictures') {
+/** Mounts the site on a page: Pictures by default, or the Screens page for the examples. */
+async function mount(path: '/pictures' | '/screens' = '/pictures') {
   window.history.replaceState(null, '', path)
   const container = document.createElement('div')
   document.body.append(container)
@@ -145,83 +215,192 @@ async function type(input: Element | null, value: string) {
   })
 }
 
-async function submit(form: Element | null) {
-  if (!form) throw new Error('missing form')
-  await act(async () => {
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  })
-  await settle()
+function button(label: string) {
+  return [...document.querySelectorAll('button')].find((element) => element.textContent === label)
 }
 
-function button(label: string | RegExp) {
-  return [...document.querySelectorAll('button')].find((element) =>
-    typeof label === 'string' ? element.textContent === label : label.test(element.textContent ?? ''),
-  )
+const usbButton = () => button(FLASH_COPY.sendUsb)
+const wifiButton = () => button(FLASH_COPY.sendWifi)
+
+function flashText() {
+  return document.querySelector('section.flash')?.textContent ?? ''
 }
 
-const wifiButton = () => button(FLASH_COPY.sendWifi) ?? button(/^Send to \d+ screens$/)
-const flashText = () => document.querySelector('section.flash[aria-label="Put it on your screen"]')?.textContent ?? ''
-const knowScreen = (localUrl: string | null = null) => {
-  localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl, savedAt: 1 }))
-  reloadScreens()
-}
-const crcLine = (sent: { crc32: number; length: number }) =>
-  `I (12021) media: JPEG, ${sent.length} bytes, CRC 0x${sent.crc32.toString(16).padStart(8, '0')} OK`
-
-describe('putting it on the screen, over Wi-Fi only', () => {
-  it('has no USB anywhere: no USB button, board picker or serial port', async () => {
-    setFlashDriver(fakeDriver())
-    const container = await mount()
-    await upload(container)
-    expect([...document.querySelectorAll('button')].some((element) => /USB/.test(element.textContent ?? ''))).toBe(false)
-    expect(container.querySelector('input[name="esper-board"]')).toBeNull()
-    expect(container.textContent).not.toMatch(/esptool|Improv|serial port/i)
+describe('put it on my screen (ASH-19)', () => {
+  // Wi-Fi is off for now (features.ts); these keep its sends and set-up working for when it's back.
+  beforeEach(() => {
+    vi.stubEnv('VITE_WIFI', 'true')
   })
 
-  it('waits for something to send and a screen to send to, and points to link → screen', async () => {
+  it('waits for something to send', async () => {
     setFlashDriver(fakeDriver())
-    const container = await mount()
+    await mount()
+    expect(usbButton()?.getAttribute('aria-disabled')).toBe('true')
     expect(wifiButton()?.getAttribute('aria-disabled')).toBe('true')
     expect(flashText()).toContain(FLASH_COPY.nothing)
-    await upload(container)
-    expect(wifiButton()?.getAttribute('aria-disabled')).toBe('true')
-    expect(flashText()).toContain(FLASH_COPY.connectFirst)
-    await click(button(FLASH_COPY.findScreen))
-    expect(window.location.pathname).toBe('/screen')
+    await click(usbButton())
+    expect(calls.choosePort).toBeUndefined()
   })
 
-  it('sends over Wi-Fi, then marks the upload "On the screen" once the screen takes it', async () => {
-    knowScreen(URLS[1])
+  it('sends the clock for the screen to draw, then tells it the time when it asks', async () => {
+    setFlashDriver(
+      fakeDriver({
+        boardOutput: () => ['I (480) media: Clock, 16 bytes, CRC 0x01020304 OK', 'I (520) clock: needs the time: connect over USB', ''].join('\r\n'),
+      }),
+    )
+    const container = await mount('/screens')
+    const clock = [...container.querySelectorAll('[role="radio"]')].find((row) => row.textContent?.includes('Digital clock'))
+    await click(clock)
+    await settle()
+    expect(usbButton()?.getAttribute('aria-disabled')).toBeNull()
+    await click(usbButton())
+    await settle(60)
+    // Sent as it is (the screen draws the clock), with this computer's time zone.
+    const [source] = calls.prepare![0]! as [{ kind: string; type: string; blob: Blob }]
+    expect(source).toMatchObject({ kind: 'ready', type: CLOCK_TYPE })
+    expect(parseClock(new Uint8Array(await source.blob.arrayBuffer()))?.offsetMin).toBe(-new Date().getTimezoneOffset())
+    // The screen asked for the time: it gets this computer's, once.
+    expect(calls.sendLine).toHaveLength(1)
+    expect(String(calls.sendLine![0]![0])).toMatch(new RegExp(`^time \\d{13} ${-new Date().getTimezoneOffset()}$`))
+  })
+
+  it('lays the clock on its side when the screen stands that way, and says so when it sends it', async () => {
+    setFlashDriver(fakeDriver())
+    const container = await mount('/screens')
+    const clock = [...container.querySelectorAll('[role="radio"]')].find((row) => row.textContent?.includes('Digital clock'))
+    await click(clock)
+    const canvas = () => container.querySelector<HTMLCanvasElement>('.example-canvas')!
+    expect([canvas().width, canvas().height]).toEqual([170, 320])
+    await click(container.querySelector('input[type="radio"][value="270"]'))
+    // The preview turns to read as the screen will: wider than tall.
+    expect([canvas().width, canvas().height]).toEqual([320, 170])
+    expect(container.querySelector('.board-caption')?.textContent).toBe('Your screen on its side (320 × 170)')
+    expect(localStorage.getItem('kybernetics:example-turn')).toBe('3')
+    await click(usbButton())
+    await settle(60)
+    const [source] = calls.prepare![0]! as [{ blob: Blob }]
+    expect(parseClock(new Uint8Array(await source.blob.arrayBuffer()))?.turn).toBe(3)
+    expect(clock?.textContent).toContain('On the screen')
+    // Upright again: the sideways clock that was sent isn't what would go now.
+    await click(container.querySelector('input[type="radio"][value="0"]'))
+    expect(clock?.textContent).not.toContain('On the screen')
+  })
+
+  it('puts back the player the screen runs: the website’s, which has no Wi-Fi to set up', async () => {
+    setFlashDriver(fakeDriver({ kind: 'link' }))
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle(60)
+    // It read the screen's start-up log first, so the log shows what it said.
+    expect(calls.playerKind).toHaveLength(1)
+    expect(calls.firmwareKind).toEqual([['link']])
+    expect(calls.write).toHaveLength(1)
+    expect(document.querySelector('form.flash__wifi')).toBeNull()
+    expect(flashText()).toContain(FLASH_COPY.done)
+    expect(flashText()).toContain(FLASH_COPY.doneUsbOnly)
+  })
+
+  it('gives a screen that doesn’t say which player it runs the one with Wi-Fi on', async () => {
+    setFlashDriver(fakeDriver({ kind: null }))
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle(60)
+    expect(calls.firmwareKind).toEqual([['wifi']])
+    expect(document.querySelector('form.flash__wifi')).toBeTruthy()
+  })
+
+  it('installs over USB the first time, sets up Wi-Fi, and remembers the screen', async () => {
     setFlashDriver(fakeDriver())
     const container = await mount()
     await upload(container)
-    const tile = () => container.querySelector('.upload-tile')?.getAttribute('aria-label')
-    expect(tile()).toBe('cat.png, picture, Selected')
-    expect(flashText()).toContain(`${FLASH_COPY.sendingTo} ${URLS[0]}`)
+    expect(usbButton()?.getAttribute('aria-disabled')).toBeNull()
+    // Wi-Fi needs the screen's address: from the connect box, or from this USB install.
+    expect(wifiButton()?.getAttribute('aria-disabled')).toBe('true')
+    expect(flashText()).toContain(FLASH_COPY.connectFirst)
+    expect(flashText()).toContain(FLASH_COPY.helperUsb)
 
+    await click(usbButton())
+    await settle(60)
+    expect(calls.choosePort).toHaveLength(1)
+
+    // The upload fits, so it is made for the screen with its crop (none here).
+    const [source, screen] = calls.prepare![0]!
+    expect(source).toMatchObject({ kind: 'convert', animated: false, crop: null })
+    expect(screen).toMatchObject({ width: 170, height: 320 })
+
+    // Bootloader, partition table, player, then the picture at the media partition (after both player slots).
+    const [, parts] = calls.write![0]! as [SerialPort, Array<{ data: Uint8Array; address: number }>]
+    expect(parts.map((part) => part.address)).toEqual([0x1000, 0x8000, 0x10000, 0x1d0000])
+    expect(readMediaHeader(parts[3]!.data)).toMatchObject({ kind: 'jpeg', screen: { width: 170, height: 320 }, length: JPEG.length })
+
+    // The player has no Wi-Fi yet: ask for it.
+    expect(calls.openImprov).toHaveLength(1)
+    const form = document.querySelector('form.flash__wifi')
+    expect(form?.textContent).toContain(FLASH_COPY.done)
+    expect(form?.textContent).toContain(FLASH_COPY.wifiHeading)
+    const [name, password] = form!.querySelectorAll('input')
+    await type(name!, ' home ')
+    await type(password!, 'secret')
+    await act(async () => {
+      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    await settle()
+    expect(calls.joinWifi).toEqual([['home', 'secret']])
+    expect(flashText()).toContain(FLASH_COPY.done)
+    expect(flashText()).toContain(FLASH_COPY.doneWifi)
+    expect(readKnownDevice()).toMatchObject({ url: URLS[0], localUrl: URLS[1] })
+    expect(flashText()).toContain(FLASH_COPY.helperWifi)
+    expect(wifiButton()?.getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('sends over Wi-Fi from this page, with no window or device list', async () => {
+    localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl: URLS[1], savedAt: 1 }))
+    setFlashDriver(fakeDriver())
+    const container = await mount()
+    await upload(container)
+    expect(flashText()).toContain(FLASH_COPY.helperWifi)
     await click(wifiButton())
     await settle()
-    const [device, image] = calls.sendToScreen![0]! as [unknown, Uint8Array]
-    expect(device).toMatchObject({ url: URLS[0], localUrl: URLS[1] })
-    expect(readMediaHeader(image)).toMatchObject({ kind: 'jpeg', screen: { width: 170, height: 320 }, length: JPEG.length })
-    // The page's brightness goes in the header (byte 0x18).
-    expect(image[0x18]).toBe(100)
+    expect(calls.choosePort).toBeUndefined()
+    expect(calls.openWindow).toBeUndefined()
+    const [device, image] = calls.sendInPage![0]! as [unknown, Uint8Array]
+    expect(device).toMatchObject({ url: URLS[0] })
+    expect(readMediaHeader(image)).toMatchObject({ kind: 'jpeg', length: JPEG.length })
     expect(flashText()).toContain(FLASH_COPY.done)
     expect(flashText()).toContain(FLASH_COPY.doneSentWifi)
-    expect(tile()).toBe('cat.png, picture, On the screen')
-    expect(formatAppLog()).toMatch(/made jpeg for the screen: 9 bytes .*brightness 100%, CRC 0x/)
+    // "Next time…" is for after a USB install, not a Wi-Fi send.
+    expect(flashText()).not.toContain(FLASH_COPY.doneWifi)
 
+    // The ✕ clears it.
     await click(document.querySelector(`.flash__status button[aria-label="${FLASH_COPY.dismiss}"]`))
     expect(flashText()).not.toContain(FLASH_COPY.done)
   })
 
-  it('leaves the badge alone and says why when the screen turns it down', async () => {
-    knowScreen()
+  it('clears "Done" when another item is picked', async () => {
+    localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl: null, savedAt: 1 }))
+    setFlashDriver(fakeDriver())
+    const container = await mount('/screens')
+    const row = (title: string) => [...container.querySelectorAll('[role="radio"]')].find((node) => node.textContent?.includes(title))
+    await click(row('Digital clock'))
+    await settle()
+    await click(wifiButton())
+    await settle()
+    expect(flashText()).toContain(FLASH_COPY.done)
+
+    await click(row('Callout'))
+    await settle()
+    expect(flashText()).not.toContain(FLASH_COPY.done)
+  })
+
+  it("offers the screen's own page when this page can't reach it", async () => {
+    localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl: null, savedAt: 1 }))
     setFlashDriver(
       fakeDriver({
-        sendToScreen: async () => {
-          throw new WifiError('failed', 'The picture arrived damaged. Try again.')
+        sendInPage: async () => {
+          throw new WifiError('unreachable')
         },
       }),
     )
@@ -229,213 +408,392 @@ describe('putting it on the screen, over Wi-Fi only', () => {
     await upload(container)
     await click(wifiButton())
     await settle()
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe('The picture arrived damaged. Try again.')
-    expect(container.querySelector('.upload-tile')?.getAttribute('aria-label')).toBe('cat.png, picture, Selected')
-    expect(formatAppLog()).toMatch(/sending to 192\.168\.1\.23 failed: The picture arrived damaged/)
+    expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/Couldn't reach your screen over Wi-Fi/)
+    expect(calls.openWindow).toBeUndefined()
+
+    await click(button(FLASH_COPY.screenPage))
+    await settle()
+    expect(calls.openWindow).toHaveLength(1)
+    expect(calls.sendOverWifi).toHaveLength(1)
+    expect(flashText()).toContain(FLASH_COPY.done)
   })
 
-  it('sends to several screens on the Wi-Fi at once, the one whose log is read first', async () => {
-    knowScreen()
-    rememberScreen({ url: 'http://192.168.1.40/', localUrl: null, savedAt: 2 }, 'esper-c0ffee')
-    rememberScreen({ url: URLS[0]!, localUrl: null, savedAt: 3 }, 'esper-a1b2c3')
+  it('says plainly what went wrong over USB, and goes quiet if the device list is closed', async () => {
+    // The person looks at the list, then closes it.
+    const closed = fakeDriver({ port: null })
+    const later = Date.now() + 1000
+    vi.spyOn(Date, 'now').mockImplementation(() => later)
+    setFlashDriver({
+      ...closed,
+      choosePort: async () => {
+        const port = await closed.choosePort()
+        vi.mocked(Date.now).mockImplementation(() => later + 1000)
+        return port
+      },
+    })
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle()
+    vi.mocked(Date.now).mockRestore()
+    expect(calls.prepare).toBeUndefined()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+
+    setFlashDriver(
+      fakeDriver({
+        write: async () => {
+          throw new UsbError('busy')
+        },
+      }),
+    )
+    await click(usbButton())
+    await settle()
+    expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/Another app is using/)
+  })
+
+  it('works without USB in browsers that have none: connect over Wi-Fi, then send', async () => {
+    setFlashDriver(fakeDriver({ usb: false }))
+    const container = await mount()
+    await upload(container)
+    expect(usbButton()?.getAttribute('aria-disabled')).toBe('true')
+    expect(wifiButton()?.getAttribute('aria-disabled')).toBe('true')
+    expect(flashText()).toContain(FLASH_COPY.connectFirst)
+    expect(container.querySelector('.flash__connect')).toBeTruthy()
+    expect(container.querySelector('.flash__usb')).toBeNull()
+
+    act(() => root?.unmount())
+    root = null
+    localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl: null, savedAt: 1 }))
+    const again = await mount()
+    await upload(again)
+    expect(wifiButton()?.getAttribute('aria-disabled')).toBeNull()
+    expect(usbButton()?.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('starts on the 30-pin board, lets another be picked, and installs the firmware built for it', async () => {
+    localStorage.removeItem(BOARD_STORAGE_KEY)
     setFlashDriver(fakeDriver())
     const container = await mount()
     await upload(container)
-    const ticks = [...container.querySelectorAll<HTMLInputElement>('input[name="send-to"]')]
-    expect(ticks.map((tick) => [tick.value, tick.checked])).toEqual([
-      [URLS[0], true],
-      ['http://192.168.1.40/', true],
-    ])
-    expect(button('Send to 2 screens')).toBeTruthy()
-    await click(button('Send to 2 screens'))
-    await settle()
-    expect(calls.sendToScreen!.map(([device]) => (device as { url: string }).url)).toEqual([URLS[0], 'http://192.168.1.40/'])
-    expect(flashText()).toContain('Done. esper-a1b2c3, esper-c0ffee are showing it now.')
+    expect(container.querySelector<HTMLInputElement>('input[name="esper-board"][value="devkit-30"]')?.checked).toBe(true)
+    expect(usbButton()?.getAttribute('aria-disabled')).toBeNull()
 
-    // Untick one: back to a single screen.
-    await click(container.querySelector('input[name="send-to"][value="http://192.168.1.40/"]'))
-    expect(button(FLASH_COPY.sendWifi)).toBeTruthy()
-    expect(JSON.parse(localStorage.getItem(SEND_TO_STORAGE_KEY)!)).toEqual([URLS[0]])
+    const thirtyEight = container.querySelector('input[name="esper-board"][value="devkit-38"]')
+    await click(thirtyEight)
+    expect(localStorage.getItem(BOARD_STORAGE_KEY)).toBe('devkit-38')
+    await click(usbButton())
+    await settle(60)
+    expect(calls.loadFirmware).toEqual([['devkit-38']])
   })
-})
 
-describe('link → screen', () => {
-  it('connects to a screen by its Wi-Fi name, checking GET /info first, and remembers it', async () => {
+  it('offers the ESP32-C3 Super Mini and installs its own firmware', async () => {
     setFlashDriver(fakeDriver())
-    const container = await mount('/screen')
-    expect(container.querySelector('h1')?.textContent).toBe('Screen')
-    await type(container.querySelector('.flash__connect input'), ' ESPER-49F5C0 ')
-    await submit(container.querySelector('.flash__connect'))
+    const container = await mount()
+    await upload(container)
+    const c3 = container.querySelector('input[name="esper-board"][value="c3-mini"]')
+    expect(c3?.closest('label')?.textContent).toContain('ESP32-C3 Super Mini')
+    await click(c3)
+    expect(localStorage.getItem(BOARD_STORAGE_KEY)).toBe('c3-mini')
+    await click(usbButton())
+    await settle(60)
+    expect(calls.loadFirmware).toEqual([['c3-mini']])
+  })
+
+  it("says so when the browser can't show the list of USB devices", async () => {
+    // As in the Claude app's built-in browser: the list "closes" the moment it's asked for.
+    setFlashDriver({ ...fakeDriver(), choosePort: async () => null })
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle()
+    expect(flashText()).toContain('no screen is plugged into this phone')
+  })
+
+  it("shows the screen's serial output and what it says about the picture", async () => {
+    setFlashDriver(
+      fakeDriver({
+        boardOutput: (sent) =>
+          [
+            'rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)',
+            '\x1b[0;32mI (412) esper: ESPER player 1.1.0 on a 170x320 screen\x1b[0m',
+            'I (413) esper: board devkit-30: 1.9-inch ST7789 on an ESP32 DevKit 30-pin, BLK GPIO 17, button GPIO 16',
+            `I (520) media: JPEG, ${sent!.length} bytes, CRC 0x${sent!.crc32.toString(16).padStart(8, '0')} OK`,
+            'I (560) media: drew JPEG 170x320 at (0,0)',
+            'I (561) esper: backlight on: showing the picture',
+            '',
+          ].join('\r\n'),
+      }),
+    )
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle(60)
+    expect(calls.openImprov![0]![1]).toBe(true) // restarted, so the whole boot log is read
+
+    // Wi-Fi lines are shown first; everything is one click away.
+    await click(document.querySelector('input[name="serial-view"][value="all"]'))
+    const log = document.querySelector('.serial__log')?.textContent ?? ''
+    expect(log).toContain('[esptool] Chip is ESP32-D0WD-V3')
+    expect(log).toContain('rst:0x1 (POWERON_RESET)')
+    expect(log).toContain('I (412) esper: ESPER player 1.1.0 on a 170x320 screen')
+    expect(log).not.toContain('\x1b')
+
+    const checks = [...document.querySelectorAll('.serial__check')].map((item) => [item.className, item.textContent])
+    expect(checks.every(([className]) => className!.includes('--ok'))).toBe(true)
+    expect(checks.map(([, text]) => text).join(' ')).toContain('Picture matches what this app sent')
+  })
+
+  it('flags firmware built for the other board', async () => {
+    setFlashDriver(
+      fakeDriver({
+        boardOutput: () =>
+          'I (413) esper: board devkit-38: 1.9-inch ST7789 on an ESP32 DevKit 38-pin, BLK GPIO 32, button GPIO 33\r\n',
+      }),
+    )
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle(60)
+    const bad = document.querySelector('.serial__check--bad')?.textContent
+    expect(bad).toContain('Built for devkit-38, not devkit-30')
+  })
+
+  it('marks an upload "Selected" until it is flashed, then "On the screen" while the board agrees', async () => {
+    let report = (sent: { crc32: number; length: number } | null) =>
+      `I (520) media: JPEG, ${sent!.length} bytes, CRC 0x${sent!.crc32.toString(16).padStart(8, '0')} OK\r\n`
+    setFlashDriver(fakeDriver({ boardOutput: (sent) => report(sent) }))
+    const container = await mount()
+    await upload(container)
+    await settle(60)
+    const tile = () => container.querySelector('.upload-tile')?.getAttribute('aria-label')
+    expect(tile()).toBe('cat.png, picture, Selected')
+    expect(container.querySelector('.upload-scrim--selected')?.textContent).toBe('Selected')
+
+    await click(usbButton())
+    await settle(60)
+    expect(tile()).toBe('cat.png, picture, On the screen')
+    expect(container.querySelector('.upload-scrim--selected')).toBeNull()
+
+    // The board now reports a picture this browser didn't send: nothing is marked.
+    report = () => 'I (520) media: JPEG, 99 bytes, CRC 0xdeadbeef OK\r\n'
+    await click([...document.querySelectorAll('button')].find((button) => button.textContent === FLASH_COPY.wifiSkip))
+    await click(usbButton())
+    await settle(60)
+    expect(tile()).toBe('cat.png, picture, Selected')
+    expect(container.textContent).not.toContain('On the screen')
+  })
+
+  it("shows the screen's Wi-Fi when the screen is dark, and sends to it over Wi-Fi on request", async () => {
+    setFlashDriver(
+      fakeDriver({
+        boardOutput: () =>
+          [
+            'I (631) esper: ESPER player 1.3.0 on a 170x320 screen',
+            'I (640) setup: no Wi-Fi saved yet',
+            'I (650) setup: hotspot on: join "ESPER-49F5C0" (no password), then open http://192.168.4.1/',
+            'I (650) media: GIF, 58005 bytes, CRC 0xa7f3673f OK',
+            'I (9000) network: joining "penstamp"',
+            'I (9121) wifi:connected with penstamp, aid = 1, channel 11, BW20, bssid = 20:e1:5d:6e:81:08',
+            'I (9121) wifi:security: WPA2-PSK, phy: bgn, rssi: -51, cipher(pairwise:0x3, group:0x3), pmf:0',
+            'I (9671) network: on Wi-Fi at http://192.168.0.16/ (also http://esper-49f5c0.local/)',
+            '',
+          ].join('\r\n'),
+      }),
+    )
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle(60)
+
+    const card = () => document.querySelector('.serial__screen')?.textContent ?? ''
+    expect(card()).toContain('ESPER-49F5C0')
+    expect(card()).toContain('On Wi-Fi penstamp · signal strong (-51 dBm)')
+    expect(card()).toContain('http://192.168.0.16/')
+
+    // The Wi-Fi view leaves out everything that isn't about Wi-Fi.
+    const log = document.querySelector('.serial__log')?.textContent ?? ''
+    expect(log).toContain('setup: hotspot on')
+    expect(log).toContain('wifi:connected with penstamp')
+    expect(log).not.toContain('media: GIF')
+    expect(log).not.toContain('[esptool]')
+
+    localStorage.removeItem(DEVICE_STORAGE_KEY)
+    await click(button(FLASH_COPY.useThisScreen))
+    expect(readKnownDevice()).toMatchObject({ url: 'http://192.168.0.16/', localUrl: 'http://esper-49f5c0.local/' })
+    expect(card()).toContain(FLASH_COPY.screenInUse)
+    await click(button(FLASH_COPY.wifiSkip)) // the Improv Wi-Fi form isn't needed: it's already on
+    expect(wifiButton()?.getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('connects to an already set-up screen by its Wi-Fi name, with no USB, then sends to it', async () => {
+    setFlashDriver(fakeDriver())
+    const container = await mount()
+    await upload(container)
+    const input = container.querySelector('.flash__connect input')
+    await type(input, ' ESPER-49F5C0 ')
+    await act(async () => {
+      container.querySelector('.flash__connect')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    await settle()
     expect(calls.findScreen).toEqual([['http://esper-49f5c0.local/']])
     expect(readKnownDevice()).toMatchObject({ url: 'http://esper-49f5c0.local/' })
-    expect(container.querySelector('.info-table')?.textContent).toContain('ESPER player 1.23.0')
-    expect(JSON.parse(localStorage.getItem(SCREENS_STORAGE_KEY)!)).toMatchObject([{ url: 'http://esper-49f5c0.local/', name: 'esper-49f5c0' }])
-    expect(container.textContent).toContain('Screens you’ve used'.replace('’', "'"))
+    expect(flashText()).toContain(`${FLASH_COPY.sendingTo} http://esper-49f5c0.local/`)
+    expect(calls.choosePort).toBeUndefined()
 
+    await click(wifiButton())
+    await settle()
+    expect(calls.sendInPage).toHaveLength(1)
+    expect(flashText()).toContain(FLASH_COPY.done)
+
+    // "Change" forgets it, to connect another.
     await click(button(FLASH_COPY.change))
     expect(readKnownDevice()).toBeNull()
     expect(container.querySelector('.flash__connect')).toBeTruthy()
   })
 
-  it("explains when it can't find the screen", async () => {
+  it("explains when it can't find the screen, and can keep the address anyway", async () => {
     setFlashDriver(
       fakeDriver({
         findScreen: async () => {
-          throw new WifiError('unreachable', 'connection refused: nothing is listening at that address and port')
-        },
-      }),
-    )
-    const container = await mount('/screen')
-    const connect = async (value: string) => {
-      await type(container.querySelector('.flash__connect input'), value)
-      await submit(container.querySelector('.flash__connect'))
-    }
-    await connect('https://example.com/')
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(FLASH_COPY.connectBad)
-    await connect('192.168.0.16')
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(FLASH_COPY.connectUnreachable)
-    expect(container.querySelector('.flash__connect')?.textContent).toContain('connection refused')
-    expect(readKnownDevice()).toBeNull()
-  })
-})
-
-describe("the screen's log, read over Wi-Fi", () => {
-  it('reads it on the page that sends, and checks what arrived against what was sent', async () => {
-    knowScreen()
-    let sent: { crc32: number; length: number } | null = null
-    let reported = false
-    setFlashDriver(
-      fakeDriver({
-        sendToScreen: async (device, image) => {
-          const header = readMediaHeader(image)!
-          sent = { crc32: header.crc32, length: header.length }
-          return { base: device.url, info: INFO }
-        },
-        readLog: async (_device, since) => {
-          if (since === 0) {
-            const text = 'I (688) esper: ESPER player 1.23.0 on a 170x320 screen\r\n'
-            return { text, start: 0, next: text.length }
-          }
-          if (sent && !reported) {
-            reported = true
-            const text = [crcLine(sent), 'I (12131) media: drew JPEG 170x320 at (0,0)', ''].join('\r\n')
-            return { text, start: since, next: since + text.length }
-          }
-          return { text: '', start: since, next: since }
+          throw new WifiError('unreachable')
         },
       }),
     )
     const container = await mount()
-    await settle(1100)
-    expect(document.querySelector('.serial__log')?.textContent).toContain('ESPER player 1.23.0')
+    await upload(container)
+    const submit = async (value: string) => {
+      await type(container.querySelector('.flash__connect input'), value)
+      await act(async () => {
+        container.querySelector('.flash__connect')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      await settle()
+    }
+    await submit('https://example.com/')
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(FLASH_COPY.connectBad)
 
+    await submit('192.168.0.16')
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(FLASH_COPY.connectUnreachable)
+    expect(readKnownDevice()).toBeNull()
+    await click(button(FLASH_COPY.keepAddress))
+    expect(readKnownDevice()).toMatchObject({ url: 'http://192.168.0.16/' })
+    expect(wifiButton()?.getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('reads the screen log over Wi-Fi after a Wi-Fi send, and checks the picture from it', async () => {
+    localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl: null, savedAt: 1 }))
+    let sent: { crc32: number; length: number } | null = null
+    const chunks = (since: number) => {
+      const text = sent
+        ? [
+            'I (12021) media: GIF 170x302 at (0,9)',
+            `I (12021) media: JPEG, ${sent.length} bytes, CRC 0x${sent.crc32.toString(16).padStart(8, '0')} OK`,
+            'I (12131) media: drew JPEG 170x320 at (0,0)',
+            '',
+          ].join('\r\n')
+        : ''
+      return since === 0 ? { text, start: 0, next: text.length } : { text: '', start: since, next: since }
+    }
+    setFlashDriver(
+      fakeDriver({
+        sendInPage: async (_device, image) => {
+          const header = readMediaHeader(image)!
+          sent = { crc32: header.crc32, length: header.length }
+        },
+        readLog: async (_device, since) => chunks(since),
+      }),
+    )
+    const container = await mount()
     await upload(container)
     await click(wifiButton())
-    await settle(2200)
+    await settle(60)
+
+    expect(document.querySelector('.serial')?.textContent).toContain(`${FLASH_COPY.serialReadingWifi} ${URLS[0]}`)
+    await click(document.querySelector('input[name="serial-view"][value="all"]'))
     expect(document.querySelector('.serial__log')?.textContent).toContain('media: JPEG')
     const checks = [...document.querySelectorAll('.serial__check')].map((item) => item.textContent).join(' ')
     expect(checks).toContain('Picture matches what this app sent')
-    expect(checks).toContain('Picture sent to the screen over SPI')
-  }, 10000)
 
-  it('shows both logs on link → logs, and keeps trying after misses in a row', async () => {
-    knowScreen()
-    let reads = 0
+    await click(button(FLASH_COPY.serialStop))
+    expect(button(FLASH_COPY.serialWatchWifi)).toBeTruthy()
+  })
+
+  it('says when lines were missed, and stops after misses in a row', async () => {
+    localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl: null, savedAt: 1 }))
+    let calls = 0
     setFlashDriver(
       fakeDriver({
         readLog: async (_device, since) => {
-          reads++
-          if (reads === 1) return { text: 'I (1) network: on Wi-Fi at http://192.168.0.16/ (also http://esper-49f5c0.local/)\r\n', start: 0, next: 100 }
-          if (reads === 2) return { text: 'I (9) setup: hotspot off\r\n', start: since + 500, next: since + 530 }
-          if (reads === 3) return { text: 'I (688) esper: ESPER player 1.23.0 on a 170x320 screen\r\n', start: 0, next: 60 }
-          throw new WifiError('unreachable', 'no answer within 6 s')
+          calls++
+          if (calls === 1) return { text: 'I (1) network: on Wi-Fi at http://192.168.0.16/ (also http://esper-49f5c0.local/)\r\n', start: 0, next: 100 }
+          if (calls === 2) return { text: 'I (9) setup: hotspot off\r\n', start: since + 500, next: since + 530 }
+          throw new WifiError('unreachable')
         },
       }),
     )
-    const container = await mount('/logs')
-    expect(container.querySelector('.app-log')).toBeTruthy()
-    await settle(2300)
-    const log = () => document.querySelector('.serial__log')?.textContent ?? ''
-    expect(log()).toContain('[note] Some lines were missed')
-    expect(log()).toContain('[note] The screen started its log again from the beginning')
+    await mount()
+    await click(button(FLASH_COPY.serialWatchWifi))
+    await settle(1200)
+    expect(document.querySelector('.serial__log')?.textContent).toContain('[note] Some lines were missed')
     await settle(3500)
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(FLASH_COPY.serialWifiFailed)
-    expect(log()).toContain('trying every 5 s')
-  }, 12000)
+  }, 10000)
 })
 
-describe('link → setup, from the screen’s hotspot', () => {
-  const STATUS: SetupStatus = {
-    setup: true,
-    hotspot: 'ESPER-49F5C0',
-    state: 'idle',
-    ssid: '',
-    problem: '',
-    url: '',
-    local: 'http://esper-49f5c0.local/',
-  }
+describe('with Wi-Fi off, as it ships for now', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_WIFI', 'false')
+  })
 
-  function fakeSetup(states: Array<Partial<SetupStatus>>): SetupDriver {
-    let at = 0
-    return {
-      setupStatus: async (base) => {
-        record('status', base)
-        const next = calls.join ? states[Math.min(at++, states.length - 1)]! : {}
-        return { ...STATUS, ...next }
-      },
-      scanNetworks: async (base) => {
-        record('scan', base)
-        return [
-          { ssid: 'HomeWiFi', rssi: -48, locked: true },
-          { ssid: 'CoffeeShop', rssi: -63, locked: false },
-        ]
-      },
-      sendWifiDetails: async (base, ssid, password) => {
-        record('join', base, ssid, password)
-      },
-    }
-  }
-
-  async function chooseAndJoin(container: HTMLElement, password: string) {
-    await click(button('Find networks'))
-    await settle()
-    expect(calls.scan).toEqual([['http://192.168.4.1/']])
-    await click(container.querySelector('input[name="setup-network"][value="HomeWiFi"]'))
-    await type(container.querySelector('.setup__form input[type="password"]'), password)
-    await submit(container.querySelector('.setup__form'))
-  }
-
-  it('finds networks, joins one, and sends to the screen at its new address', async () => {
+  it('offers only USB, even for a screen this browser sent to over Wi-Fi before', async () => {
+    localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl: URLS[1], savedAt: 1 }))
     setFlashDriver(fakeDriver())
-    setSetupDriver(fakeSetup([{ state: 'joining', ssid: 'HomeWiFi' }, { state: 'joined', ssid: 'HomeWiFi', url: 'http://192.168.0.16/' }]))
-    const container = await mount('/setup')
-    await chooseAndJoin(container, 'esper1234')
-    expect(calls.join).toEqual([['http://192.168.4.1/', 'HomeWiFi', 'esper1234']])
-    await settle(2300)
-    expect(container.querySelector('.setup')?.textContent).toContain('Your screen is on HomeWiFi at http://192.168.0.16/')
-    expect(readKnownDevice()).toMatchObject({ url: 'http://192.168.0.16/', localUrl: 'http://esper-49f5c0.local/' })
-    expect(formatAppLog()).not.toContain('esper1234')
-  }, 8000)
+    const container = await mount()
+    await upload(container)
+    expect(wifiButton()).toBeUndefined()
+    expect(document.querySelector('.flash__connect')).toBeNull()
+    expect(flashText()).not.toContain(FLASH_COPY.sendingTo)
+    expect(flashText()).toContain(FLASH_COPY.helperUsb)
+    expect(flashText()).not.toContain('Wi-Fi')
+    expect(usbButton()?.getAttribute('aria-disabled')).toBeNull()
+  })
 
-  it('says why joining failed, in plain words', async () => {
-    setFlashDriver(fakeDriver())
-    setSetupDriver(fakeSetup([{ state: 'failed', ssid: 'HomeWiFi', problem: 'wrong password' }]))
-    const container = await mount('/setup')
-    await chooseAndJoin(container, 'nope')
-    await settle(1200)
-    expect(container.querySelector('.setup [role="alert"]')?.textContent).toMatch(/The password for HomeWiFi was wrong/)
+  it('installs over USB without asking for Wi-Fi, and shows every line the screen prints', async () => {
+    let waited = false
+    setFlashDriver(
+      fakeDriver({
+        waitForPlayer: async () => {
+          waited = true
+          return URLS
+        },
+        boardOutput: () => ['I (412) esper: ESPER player 1.6.1 on a 170x320 screen', 'I (561) esper: backlight on: showing the picture', ''].join('\r\n'),
+      }),
+    )
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle(60)
+    expect(calls.write).toHaveLength(1)
+    expect(waited).toBe(false)
+    expect(document.querySelector('form.flash__wifi')).toBeNull()
+    expect(flashText()).toContain(FLASH_COPY.done)
+    expect(flashText()).toContain(FLASH_COPY.doneUsbOnly)
     expect(readKnownDevice()).toBeNull()
-  }, 8000)
 
-  it('can be pointed at the mock screen instead of 192.168.4.1', async () => {
-    setFlashDriver(fakeDriver())
-    setSetupDriver(fakeSetup([]))
-    const container = await mount('/setup')
-    const address = container.querySelector('.setup input') as HTMLInputElement
-    expect(address.value).toBe('192.168.4.1')
-    await type(address, '10.0.2.2:8081')
-    await click(button('Check set-up mode'))
-    expect(calls.status).toEqual([['http://10.0.2.2:8081/']])
-    expect(container.querySelector('.setup')?.textContent).toContain('ESPER-49F5C0 is in set-up mode.')
+    // No Wi-Fi card or Wi-Fi-only view: the log shows everything.
+    expect(document.querySelector('input[name="serial-view"]')).toBeNull()
+    expect(document.querySelector('.serial')?.textContent).not.toContain('Wi-Fi')
+    expect(document.querySelector('.serial__log')?.textContent).toContain('ESPER player 1.6.1')
+  })
+
+  it("doesn't point to Wi-Fi when USB can't be used", async () => {
+    setFlashDriver({ ...fakeDriver(), choosePort: async () => null })
+    const container = await mount()
+    await upload(container)
+    await click(usbButton())
+    await settle()
+    expect(flashText()).toContain('no screen is plugged into this phone')
+    expect(flashText()).not.toContain('Wi-Fi')
   })
 })

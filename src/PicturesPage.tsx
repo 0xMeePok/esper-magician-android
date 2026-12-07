@@ -24,14 +24,13 @@ import { usesTwelveHourClock } from './clock.ts'
 import { packClock } from './clock/clockCore.ts'
 import { CLOCK_TYPE } from './flash/mediaImage.ts'
 import { assetIdentity, itemStatus } from './flash/onScreen.ts'
-import { useFlash } from './flash/useFlash.ts'
+import { busy as flashBusy, useFlash } from './flash/useFlash.ts'
 import { mediaBudget } from './flashLayout.ts'
 import { useScreenContent } from './useScreenContent.ts'
 
 /**
- * Pictures (your own uploads, cropped and compressed) or Screens (the ready-made callout; the
- * website's clock is left out, see examples.ts): previewed on the screen and sent to it the same
- * way, each on its own page.
+ * Pictures (your own uploads, cropped and compressed) or Screens (the ready-made clock and
+ * callout): previewed on the screen and sent to it the same way, each on its own page.
  */
 export default function PicturesPage({ page = 'pictures' }: { page?: 'pictures' | 'screens' }) {
   const screens = page === 'screens'
@@ -152,20 +151,36 @@ export default function PicturesPage({ page = 'pictures' }: { page?: 'pictures' 
               state={flash.state}
               blocked={flashBlocked}
               screenUrl={flash.device?.url ?? null}
+              connect={flash.connect}
+              onConnect={flash.connectScreen}
+              onKeepAddress={flash.keepAddress}
+              onForgetScreen={flash.forgetScreen}
+              usbAvailable={flash.usbAvailable}
+              board={flash.board}
+              onChooseBoard={flash.chooseBoard}
               onStartWifi={flash.startWifi}
+              onStartUsb={flash.startUsb}
+              onStartLinked={flash.startLinked}
+              onStartScreenPage={flash.startScreenPage}
               onDismiss={flash.dismiss}
+              onSubmitWifi={(ssid, password) => void flash.submitWifi(ssid, password)}
+              onSkipWifi={flash.skipWifi}
             />
-            {flash.device ? (
+            {flash.usbAvailable || flash.device ? (
               <SerialPanel
                 log={flash.log}
                 expected={flash.expected}
-                knownUrl={flash.device.url}
+                monitoring={flash.monitoring}
+                busy={flashBusy(flash.state)}
+                onWatch={flash.watchSerial}
+                onRestart={flash.restartScreen}
+                onStop={flash.stopSerial}
+                knownUrl={flash.device?.url ?? null}
+                onUseScreen={flash.useScreen}
+                usbAvailable={flash.usbAvailable}
                 wifiLog={flash.wifiLog}
-                lastHeard={flash.lastHeard}
-                onStart={flash.startWifiLog}
-                onStop={flash.stopWifiLog}
-                onClear={flash.clearLog}
-                onUseScreen={(url, localUrl) => flash.useScreen(url, localUrl)}
+                onWatchWifi={flash.startWifiLog}
+                onStopWifi={flash.stopWifiLog}
               />
             ) : null}
           </div>

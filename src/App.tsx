@@ -1,10 +1,9 @@
 import { useEffect } from 'react'
 import PicturesPage from './PicturesPage.tsx'
-import LogsPage from './components/app/LogsPage.tsx'
-import ScreenPage from './components/app/ScreenPage.tsx'
-import SetupPage from './components/app/SetupPage.tsx'
+import BoardsPage from './components/boards/BoardsPage.tsx'
 import BottlePage from './components/bottle/BottlePage.tsx'
 import GuessPage from './components/guess/GuessPage.tsx'
+import NearPage from './components/near/NearPage.tsx'
 import ShotsPage from './components/shots/ShotsPage.tsx'
 import TextPage from './components/text/TextPage.tsx'
 import HomePage from './components/home/HomePage.tsx'
@@ -18,7 +17,10 @@ import { usePage } from './route.ts'
 
 const OS_NAME: Record<string, string> = { macos: 'macOS', android: 'Android', ios: 'iOS', browser: 'a browser (dev)' }
 
-/** Once per app start: say what this is, and on Android hold a multicast lock and log Wi-Fi changes. */
+/**
+ * Once per app start: say what this is in the app's log, and on Android hold a multicast lock
+ * (Bonjour answers don't reach the app without one) and log Wi-Fi changes.
+ */
 function useAppStart() {
   useEffect(() => {
     void platformInfo().then((info) => {
@@ -44,7 +46,7 @@ export default function App() {
   const page = usePage()
   const needsOnboarding = useNeedsOnboarding()
   useAppStart()
-  // Set-up comes first: no other page until a screen answers on the Wi-Fi.
+  // Set-up comes first, until a screen answers on the Wi-Fi or is used over USB.
   if (needsOnboarding) return <OnboardingPage />
   // A page of its own each: what is picked on one doesn't carry over to the other.
   if (page === 'home') return <HomePage />
@@ -53,8 +55,7 @@ export default function App() {
   if (page === 'shots') return <ShotsPage />
   if (page === 'forehead') return <GuessPage />
   if (page === 'bottle') return <BottlePage />
-  if (page === 'screen') return <ScreenPage />
-  if (page === 'setup') return <SetupPage />
-  if (page === 'logs') return <LogsPage />
+  if (page === 'boards') return <BoardsPage />
+  if (page === 'proximity') return <NearPage />
   return <PicturesPage key="pictures" />
 }

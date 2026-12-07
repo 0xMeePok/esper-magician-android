@@ -43,7 +43,9 @@ import java.net.Inet4Address
  *    app (Android 10 and newer: the system asks "connect to ESPER-…?"), so set-up doesn't need a
  *    trip to Wi-Fi settings. Leaving it puts the phone back on its usual Wi-Fi by itself;
  *  - gives the page `window.EsperAndroid` for all of that, Wi-Fi settings, saving and sharing
- *    logs, and the clipboard (src/native/android.ts).
+ *    logs, and the clipboard (src/native/android.ts);
+ *  - gives it `window.EsperUsb` too, a screen plugged in over USB (UsbSerial.kt), which
+ *    src/native/webSerial.ts turns into the website's `navigator.serial`.
  */
 class MainActivity : TauriActivity() {
   private companion object {
@@ -69,6 +71,17 @@ class MainActivity : TauriActivity() {
 
   private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
 
+  /** USB serial; its events go to the page as `esper-usb` window events, built when they go. */
+  private val usbSerial by lazy {
+    UsbSerial(this) { detail ->
+      val view = webView
+      view?.post {
+        val built = detail() ?: return@post
+        view.evaluateJavascript("window.dispatchEvent(new CustomEvent('esper-usb', { detail: $built }))", null)
+      }
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -83,6 +96,12 @@ class MainActivity : TauriActivity() {
     }
     watchWifi()
     askForLocalNetwork()
+    usbSerial.start()
+  }
+
+  override fun onDestroy() {
+    usbSerial.stop()
+    super.onDestroy()
   }
 
   /** Android 17's local network permission: "granted", "not granted", or not needed before it. */
@@ -110,6 +129,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
     webView.addJavascriptInterface(Bridge(), "EsperAndroid")
+    webView.addJavascriptInterface(usbSerial.Bridge(), "EsperUsb")
   }
 
   override fun onResume() {

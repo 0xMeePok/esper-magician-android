@@ -80,7 +80,7 @@ describe('navbar', () => {
       ['index', '/'],
       ['show', '/pictures'],
       ['play', '/shots'],
-      ['link', '/screen'],
+      ['link', '/boards'],
     ])
     expect(container.querySelector('.dock [aria-current="page"]')?.textContent).toBe('show')
     const tabs = [...container.querySelectorAll<HTMLAnchorElement>('.subtabs a')]

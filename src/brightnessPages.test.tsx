@@ -34,7 +34,7 @@ async function mountAt(path: string) {
 }
 
 describe('Brightness', () => {
-  it.each(['/pictures', '/screens', '/shots', '/forehead', '/bottle'])('%s has a brightness slider, kept per page', async (path) => {
+  it.each(['/pictures', '/screens', '/shots', '/forehead', '/bottle', '/proximity'])('%s has a brightness slider, kept per page', async (path) => {
     localStorage.setItem(`kybernetics:brightness:${path.slice(1)}`, '35')
     await mountAt(path)
     const panel = document.querySelector('section[aria-label="Brightness"]')

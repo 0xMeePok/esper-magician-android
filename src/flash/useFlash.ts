@@ -1,71 +1,111 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { readBoard, saveBoard, type BoardId } from '../boards.ts'
+import { wifiEnabled } from '../features.ts'
 import type { Size } from '../crop.ts'
-import { addAppLog } from '../native/appLog.ts'
+import { flashLayout, partition } from '../flashLayout.ts'
 import { problemFor, type FlashProblem } from './copy.ts'
 import { prepareDeviceAsset, type FlashSource } from './deviceAsset.ts'
 import { deviceFromUrls, readKnownDevice, saveKnownDevice, type KnownDevice } from './deviceStore.ts'
+import { loadFirmware, type Firmware, type PlayerKind } from './firmware.ts'
 import { packMediaImage, readMediaHeader } from './mediaImage.ts'
 import { readOnScreen, reconcileOnScreen, saveOnScreen, type OnScreen } from './onScreen.ts'
-import { forgetSavedScreen, nameFor, rememberScreen, sendTargets } from './screens.ts'
 import { LineBuffer, MAX_LOG_LINES, reportedPicture, type Expected, type LogLine } from './serialLog.ts'
-import { findScreen, readLog, screenAddress, sendToScreen, WifiError, type ScreenInfo } from './wifi.ts'
+import { readPlayerKind } from './playerKind.ts'
+import { choosePort, hasWebSerial, ImprovLink, writeOverUsb, type LinkOptions } from './usb.ts'
+import { findScreen, openScreenWindow, readLog, screenAddress, sendInPage, sendOverWifi, WifiError } from './wifi.ts'
+import { Hub, hubReady, type HubPort } from '../link/hub.ts'
+import { updateLinkedBoard } from '../link/linked.ts'
+import type { LinkedBoard } from '../link/hubLines.ts'
 
-/**
- * Sending to the screen and reading its log, all over Wi-Fi. The website's USB route (esptool-js,
- * Improv Serial, the serial log, the board picker, live USB commands) and its Link route (several
- * boards by radio through one plugged in over USB) aren't in the app at all. Sending to several
- * screens goes to each on the Wi-Fi in turn instead (src/flash/screens.ts).
- */
+/** USB to this board, Wi-Fi to this board, or by radio through this board to the boards it added. */
+export type FlashRoute = 'usb' | 'wifi' | 'link'
+
 export type FlashState =
   | { phase: 'idle' }
-  | { phase: 'preparing' }
-  /** `index` of `count` screens, going to `to` now. */
-  | { phase: 'sending'; fraction: number; to: string; index: number; count: number }
-  /** `to`: the screens that took it; `failed`: the ones that didn't, and why. */
-  | { phase: 'done'; to: string[]; failed: Array<{ name: string; why: string }> }
-  | { phase: 'error'; problem: FlashProblem; detail?: string }
+  | { phase: 'preparing'; route: FlashRoute }
+  /**
+   * `fraction` is null when the browser can't report progress (Wi-Fi from this page). By radio,
+   * `to` names the board it's going to now.
+   */
+  | { phase: 'sending'; route: FlashRoute; fraction: number | null; to?: string }
+  | { phase: 'restarting' }
+  | { phase: 'wifi-setup'; failed: boolean }
+  | { phase: 'joining' }
+  /**
+   * `linked`: this board over USB after that many linked boards by radio. `usbOnly`: it runs the
+   * website's player, which has no Wi-Fi, so it changes over USB (the app has both players).
+   */
+  | { phase: 'done'; route: FlashRoute; wifi: boolean; linked?: number; usbOnly?: boolean }
+  | { phase: 'error'; route: FlashRoute; problem: FlashProblem; detail?: string }
 
 /** The pieces that talk to the outside world, swappable in tests. */
 export type FlashDriver = {
+  hasWebSerial: typeof hasWebSerial
+  choosePort: typeof choosePort
+  /** The board's firmware: the website's player, or the same with Wi-Fi on (`kind`). */
+  loadFirmware: (board: BoardId, kind?: PlayerKind) => Promise<Firmware>
+  /** Which player the screen on `port` runs, from its start-up log (null: it didn't say). */
+  playerKind: (port: SerialPort, onText: (bytes: Uint8Array) => void) => Promise<PlayerKind | null>
+  writeOverUsb: typeof writeOverUsb
+  openImprov: (
+    port: SerialPort,
+    options: LinkOptions,
+  ) => Promise<Pick<ImprovLink, 'waitForPlayer' | 'joinWifi' | 'restart' | 'close' | 'sendLine'> & Partial<Pick<ImprovLink, 'sendBytes'>>>
+  sendInPage: typeof sendInPage
   findScreen: typeof findScreen
   readLog: typeof readLog
-  sendToScreen: typeof sendToScreen
+  openScreenWindow: typeof openScreenWindow
+  sendOverWifi: typeof sendOverWifi
   prepareDeviceAsset: typeof prepareDeviceAsset
+  /** Scales the wait for a board to start after its port opens (tests make it short). */
+  hubWaitScale?: number
 }
 
-export const nativeDriver: FlashDriver = { findScreen, readLog, sendToScreen, prepareDeviceAsset }
+export const browserDriver: FlashDriver = {
+  hasWebSerial,
+  choosePort,
+  loadFirmware: (board, kind) => loadFirmware(board, fetch, kind),
+  playerKind: (port, onText) => readPlayerKind(port, onText),
+  writeOverUsb,
+  openImprov: (port, options) => ImprovLink.open(port, options),
+  sendInPage,
+  findScreen,
+  readLog,
+  openScreenWindow,
+  sendOverWifi,
+  prepareDeviceAsset,
+}
 
-let activeDriver = nativeDriver
+let activeDriver = browserDriver
 
 /** Tests swap in a fake; pass nothing to restore the real one. */
 export function setFlashDriver(next?: FlashDriver) {
-  activeDriver = next ?? nativeDriver
+  activeDriver = next ?? browserDriver
 }
 
-/** The driver in use, for code outside the hook (set-up's "find it on your Wi-Fi"). */
+/** The driver in use, for set-up (src/components/onboarding), which finds the screen first. */
 export function flashDriver(): FlashDriver {
   return activeDriver
 }
 
-/** Finding the screen on the Wi-Fi from its name or address. */
+/** Finding the screen on the Wi-Fi from its name or address, with no USB. */
 export type ConnectState =
   | { status: 'idle' }
   | { status: 'checking'; url: string }
-  | { status: 'failed'; url: string | null; problem: 'bad-address' | 'unreachable' | 'other-screen'; detail?: string }
+  | { status: 'failed'; url: string | null; problem: 'bad-address' | 'unreachable' | 'other-screen' }
 
-/**
- * Reading the screen's log: 'on' while it answers, 'failed' after misses in a row (it keeps
- * trying, more slowly), 'off' when stopped.
- */
+/** Reading the screen's log over Wi-Fi. */
 export type WifiLogState = 'off' | 'on' | 'failed'
 
-/** How often the log is read, how many misses in a row count as failed, and the slower retry. */
-export const WIFI_LOG_EVERY_MS = 1000
-export const WIFI_LOG_MISSES = 3
-export const WIFI_LOG_RETRY_MS = 5000
+/** A device list that closes faster than this was never shown. */
+const NO_LIST_MS = 400
+
+/** How often the log is read over Wi-Fi, and how many misses in a row stop it. */
+const WIFI_LOG_EVERY_MS = 1000
+const WIFI_LOG_MISSES = 3
 
 export function busy(state: FlashState): boolean {
-  return state.phase === 'preparing' || state.phase === 'sending'
+  return state.phase === 'preparing' || state.phase === 'sending' || state.phase === 'restarting' || state.phase === 'joining'
 }
 
 type Options = {
@@ -77,36 +117,75 @@ type Options = {
   identity: () => { item: string; version: string } | null
   /** The backlight while it shows, in percent; left out, it's up to what is sent. */
   brightness?: number
-  /** False on pages that show no log, so they don't read one. */
-  readsLog?: boolean
 }
 
-export function useFlash({ screen, budget, source, identity, brightness, readsLog = true }: Options) {
+export function useFlash({ screen, budget, source, identity, brightness }: Options) {
   const [state, setState] = useState<FlashState>({ phase: 'idle' })
-  const [device, setDevice] = useState<KnownDevice | null>(() => readKnownDevice())
-  const [info, setInfo] = useState<ScreenInfo | null>(null)
+  // With Wi-Fi off there's no screen on the Wi-Fi to send to, even one remembered from before.
+  const [device, setDevice] = useState<KnownDevice | null>(() => (wifiEnabled() ? readKnownDevice() : null))
+  const [board, setBoard] = useState<BoardId | null>(() => readBoard())
   const [log, setLog] = useState<LogLine[]>([])
   const [expected, setExpected] = useState<Expected | null>(null)
+  const [monitoring, setMonitoring] = useState(false)
   const [connect, setConnect] = useState<ConnectState>({ status: 'idle' })
   const [wifiLog, setWifiLog] = useState<WifiLogState>('off')
-  const [lastHeard, setLastHeard] = useState<number | null>(null)
   const wifiLogRun = useRef(0) // bumped to stop the current reading loop
-  const paused = useRef(false) // while it is on its way: the screen serves one request at a time
   const [onScreen, setOnScreenState] = useState<OnScreen | null>(() => readOnScreen())
-  /** What is being sent, until it is on the screen. */
+  /** The picture being sent, until it is on the screen. */
   const pending = useRef<OnScreen | null>(null)
+  const link = useRef<Awaited<ReturnType<FlashDriver['openImprov']>> | null>(null)
+  const linkPort = useRef<SerialPort | null>(null) // the port `link` is open on
   const running = useRef(false)
+  /** Whoever wants each line the board prints as it comes (talking to a hub). */
+  const lineListeners = useRef(new Set<(line: string) => void>())
 
-  const addLog = useCallback((from: LogLine['source'], lines: string[]) => {
-    if (lines.length) setLog((all) => [...all, ...lines.map((text) => ({ source: from, text }))].slice(-MAX_LOG_LINES))
+  const addLog = useCallback((source: LogLine['source'], lines: string[]) => {
+    if (lines.length) setLog((all) => [...all, ...lines.map((text) => ({ source, text }))].slice(-MAX_LOG_LINES))
   }, [])
+
+  /** Opens the screen's serial port for Improv and its log. Restarting reads the whole boot log. */
+  async function openLink(driver: FlashDriver, port: SerialPort, restart: boolean) {
+    const lines = new LineBuffer()
+    const opened = await driver.openImprov(port, {
+      restart,
+      onText: (bytes) => {
+        const got = lines.push(bytes)
+        addLog('board', got)
+        for (const line of got) lineListeners.current.forEach((listener) => listener(line))
+      },
+      onClose: () => {
+        if (link.current === opened) {
+          link.current = null
+          setMonitoring(false)
+        }
+      },
+    })
+    link.current = opened
+    linkPort.current = port
+    setMonitoring(true)
+    return opened
+  }
 
   const setOnScreen = useCallback((value: OnScreen | null) => {
     saveOnScreen(value)
     setOnScreenState(value)
   }, [])
 
-  // The screen's own log has the final say: it reports the CRC of what it stored.
+  // The digital clock asks for the time when it doesn't know it (after a send or a power cut): answer
+  // over the open USB link, from whichever page is open.
+  const answeredClock = useRef<LogLine | null>(null)
+  useEffect(() => {
+    let asked: LogLine | null = null
+    for (let i = log.length - 1; i >= 0 && !asked; i--) {
+      if (log[i]!.source === 'board' && /clock: needs the time/.test(log[i]!.text)) asked = log[i]!
+    }
+    if (!asked || asked === answeredClock.current || !link.current) return
+    answeredClock.current = asked
+    const now = new Date()
+    void link.current.sendLine(`time ${now.getTime()} ${-now.getTimezoneOffset()}`).catch(() => {})
+  }, [log])
+
+  // The screen's own log has the final say: it reports the CRC of the picture it stored.
   useEffect(() => {
     const reported = reportedPicture(log)
     if (!reported) return
@@ -117,145 +196,345 @@ export function useFlash({ screen, budget, source, identity, brightness, readsLo
     })
   }, [log])
 
-  const stopWifiLog = useCallback(() => {
+  function stopWifiLog() {
     wifiLogRun.current++
     setWifiLog('off')
-  }, [])
+  }
 
   /**
-   * Reads the screen's log every second: first what it still holds (about its last 100 lines),
-   * then each new line. After a few misses in a row it says so and tries every 5 seconds.
+   * Reads the screen's log over Wi-Fi every second: first what it still holds (about the last 100
+   * lines), then each new line. Stops after a few misses in a row.
    */
-  const startWifiLog = useCallback(
-    (known: KnownDevice | null = readKnownDevice()) => {
-      if (!known) return
-      const run = ++wifiLogRun.current
-      const lines = new LineBuffer()
-      let since = 0
-      let misses = 0
-      setLog([])
-      setWifiLog('on')
-      const step = async () => {
+  function startWifiLog(known: KnownDevice | null = readKnownDevice()) {
+    if (!known || !wifiEnabled()) return
+    const run = ++wifiLogRun.current
+    const lines = new LineBuffer()
+    let since = 0
+    let misses = 0
+    setLog([])
+    setWifiLog('on')
+    const step = async () => {
+      if (run !== wifiLogRun.current) return
+      try {
+        const chunk = await activeDriver.readLog(known, since)
         if (run !== wifiLogRun.current) return
-        if (paused.current) {
-          setTimeout(() => void step(), WIFI_LOG_EVERY_MS)
+        if (since > 0 && chunk.start > since) {
+          addLog('note', ['Some lines were missed: the screen only keeps its last 8 KB of log.'])
+        }
+        addLog('board', lines.push(chunk.text))
+        since = chunk.next
+        misses = 0
+      } catch {
+        if (run !== wifiLogRun.current) return
+        if (++misses >= WIFI_LOG_MISSES) {
+          setWifiLog('failed')
           return
         }
-        let wait = WIFI_LOG_EVERY_MS
-        try {
-          const chunk = await activeDriver.readLog(known, since)
-          if (run !== wifiLogRun.current) return
-          if (since > 0 && chunk.start > since) {
-            addLog('note', ['Some lines were missed: the screen only keeps its last 8 KB of log.'])
-          } else if (since > 0 && chunk.start < since) {
-            addLog('note', ['The screen started its log again from the beginning: it restarted.'])
-          }
-          addLog('board', lines.push(chunk.text))
-          since = chunk.next
-          if (misses >= WIFI_LOG_MISSES) addLog('note', ['The screen answers again.'])
-          misses = 0
-          setWifiLog('on')
-          setLastHeard(Date.now())
-        } catch {
-          if (run !== wifiLogRun.current) return
-          if (++misses === WIFI_LOG_MISSES) {
-            setWifiLog('failed')
-            addLog('note', [`No answer ${WIFI_LOG_MISSES} times in a row; trying every ${WIFI_LOG_RETRY_MS / 1000} s.`])
-          }
-          if (misses >= WIFI_LOG_MISSES) wait = WIFI_LOG_RETRY_MS
-        }
-        setTimeout(() => void step(), wait)
       }
-      void step()
+      setTimeout(() => void step(), WIFI_LOG_EVERY_MS)
+    }
+    void step()
+  }
+
+  // Stop reading when the page goes.
+  useEffect(
+    () => () => {
+      wifiLogRun.current++
     },
-    [addLog],
+    [],
   )
 
-  // Reads the log of the screen this app already knows from the start, and stops when the page goes.
-  useEffect(() => {
-    const known = readKnownDevice()
-    if (known && readsLog) startWifiLog(known)
-    return () => {
-      wifiLogRun.current++
-    }
-  }, [startWifiLog, readsLog])
-
-  /** The screen accepted it, so its CRC matched. */
+  /** The screen accepted the picture: its CRC on Wi-Fi, or the chip's MD5 over USB. */
   function markSent() {
     if (pending.current) setOnScreen(pending.current)
   }
 
-  const remember = useCallback(
-    (urls: string[], found?: ScreenInfo) => {
-      const known = deviceFromUrls(urls)
-      if (known) {
-        saveKnownDevice(known)
-        setDevice(known)
-        rememberScreen(known, found?.hostname ?? nameFor(known))
-        addAppLog('app', `sends go to ${known.url}${known.localUrl && known.localUrl !== known.url ? ` (also ${known.localUrl})` : ''}`)
-        if (readsLog) startWifiLog(known)
-      }
-      return known
-    },
-    [startWifiLog, readsLog],
-  )
+  function chooseBoard(id: BoardId) {
+    saveBoard(id)
+    setBoard(id)
+  }
 
-  async function prepareImage(): Promise<Uint8Array> {
-    const asset = await activeDriver.prepareDeviceAsset(await source(), screen, budget)
+  const fail = useCallback((route: FlashRoute, error: unknown) => {
+    setState({ phase: 'error', route, ...problemFor(error) })
+  }, [])
+
+  const remember = useCallback((urls: string[]) => {
+    if (!wifiEnabled()) return null
+    const found = deviceFromUrls(urls)
+    if (found) {
+      saveKnownDevice(found)
+      setDevice(found)
+    }
+    return found
+  }, [])
+
+  /** The picture as the screen stores it. `forThisBoard` is false when it goes to linked boards. */
+  async function prepareImage(driver: FlashDriver, forThisBoard = true): Promise<Uint8Array> {
+    const asset = await driver.prepareDeviceAsset(await source(), screen, budget)
     const image = packMediaImage(asset.kind, asset.bytes, screen, brightness)
     const header = readMediaHeader(image)
-    if (header) {
-      setExpected({ crc32: header.crc32, length: header.length })
+    if (header && forThisBoard) {
+      setExpected({ board, crc32: header.crc32, length: header.length })
       const which = identity()
       pending.current = { item: which?.item ?? null, version: which?.version ?? '', crc32: header.crc32, length: header.length }
-      addAppLog(
-        'app',
-        `made ${header.kind} for the screen: ${asset.bytes.length} bytes${asset.strength ? ` (${asset.strength} compression)` : ''}` +
-          `${brightness !== undefined ? `, brightness ${brightness}%` : ''}, CRC 0x${header.crc32.toString(16).padStart(8, '0')}`,
-      )
     }
     return image
   }
 
-  /** Sends to each screen it goes to, the one whose log is read first. */
-  async function sendWirelessly(known: KnownDevice) {
-    const targets = sendTargets(known)
-    setState({ phase: 'preparing' })
-    let image: Uint8Array
-    try {
-      image = await prepareImage()
-    } catch (error) {
-      setState({ phase: 'error', ...problemFor(error) })
-      addAppLog('app', `couldn't make it: ${error instanceof Error ? error.message : String(error)}`, 'error')
+  async function closeLink() {
+    const open = link.current
+    link.current = null
+    linkPort.current = null
+    setMonitoring(false)
+    await open?.close().catch(() => {})
+  }
+
+  /**
+   * First set-up, or whenever Wi-Fi isn't working: the whole install over USB. `given` is the port
+   * the board is already open on, so the device list isn't asked for again; `linked`, how many
+   * linked boards got it by radio first.
+   */
+  async function sendOverUsb(given: SerialPort | null = null, linked = 0) {
+    const done = (wifi: boolean, usbOnly = false): FlashState => ({
+      phase: 'done',
+      route: 'usb',
+      wifi,
+      ...(linked ? { linked } : {}),
+      ...(usbOnly ? { usbOnly } : {}),
+    })
+    const driver = activeDriver
+    if (!driver.hasWebSerial()) {
+      setState({ phase: 'error', route: 'usb', problem: 'no-serial' })
       return
     }
-    const sent: string[] = []
-    const failed: Array<{ name: string; why: string }> = []
-    let firstError: unknown = null
-    paused.current = true
-    for (const [index, target] of targets.entries()) {
-      const name = target.name
-      try {
-        setState({ phase: 'sending', fraction: 0, to: name, index, count: targets.length })
-        const done = await activeDriver.sendToScreen(target, image, screen, (fraction) =>
-          setState({ phase: 'sending', fraction, to: name, index, count: targets.length }),
-        )
-        sent.push(name)
-        if (target.url === known.url) {
-          markSent()
-          setInfo(done.info)
-        }
-        addAppLog('app', `${name} took it (its CRC matched): ${image.length} bytes to ${done.base}`)
-      } catch (error) {
-        firstError ??= error
-        failed.push({ name, why: error instanceof Error ? error.message : String(error) })
-        addAppLog('app', `sending to ${name} failed: ${error instanceof Error ? error.message : String(error)}`, 'error')
+    if (!board) {
+      setState({ phase: 'error', route: 'usb', problem: 'no-board' })
+      return
+    }
+    let port: SerialPort | null
+    const asked = Date.now()
+    try {
+      port = given ?? (await driver.choosePort())
+    } catch (error) {
+      fail('usb', error)
+      return
+    }
+    if (!port) {
+      // Closed by the person, or never shown: a list "closed" quicker than anyone could close
+      // it means this browser can't show one (as in some apps' built-in browsers).
+      if (Date.now() - asked < NO_LIST_MS) setState({ phase: 'error', route: 'usb', problem: 'no-port-list' })
+      else setState({ phase: 'idle' })
+      return
+    }
+    // The serial monitor may have the port open; the flasher needs it. USB's own log replaces
+    // reading it over Wi-Fi.
+    stopWifiLog()
+    await closeLink()
+    setState({ phase: 'preparing', route: 'usb' })
+    setLog([])
+    let written = false
+    try {
+      // With Wi-Fi on, the app has two players: put back the kind the screen runs.
+      const kind = wifiEnabled() ? await playerKind(driver, port) : 'link'
+      const [image, firmware] = await Promise.all([prepareImage(driver), driver.loadFirmware(board, kind)])
+      const media = partition(flashLayout(), 'media').offset
+      setState({ phase: 'sending', route: 'usb', fraction: 0 })
+      const esptool = new LineBuffer()
+      await driver.writeOverUsb(
+        port,
+        { chipFamily: firmware.chipFamily, parts: [...firmware.parts, { data: image, address: media }] },
+        (fraction) => setState({ phase: 'sending', route: 'usb', fraction }),
+        (text) => addLog('esptool', esptool.push(text)),
+      )
+      written = true
+      markSent()
+      setState({ phase: 'restarting' })
+      // Restarts the screen out of the flasher and reads its boot log from the first line.
+      const open = await openLink(driver, port, true)
+      if (!wifiEnabled() || kind === 'link') {
+        // Nothing to set up: the screen shows it as soon as it starts, and its log keeps coming.
+        setState(done(false, wifiEnabled()))
+        return
+      }
+      const urls = await open.waitForPlayer()
+      // The port stays open afterwards, so the log keeps coming until the person stops it.
+      if (remember(urls)) setState(done(true))
+      else setState({ phase: 'wifi-setup', failed: false })
+    } catch (error) {
+      // Once the picture is on the screen, a Wi-Fi hiccup doesn't undo it.
+      if (written) setState(done(false))
+      else {
+        await closeLink()
+        fail('usb', error)
       }
     }
-    paused.current = false
-    if (sent.length) setState({ phase: 'done', to: sent, failed })
-    else setState({ phase: 'error', ...problemFor(firstError) })
-    if (readsLog && wifiLog === 'off') startWifiLog(known)
+  }
+
+  /**
+   * Which player the screen runs, read from its start-up log (it restarts), with those lines in
+   * the log. One that doesn't say (new, or other firmware) gets the player with Wi-Fi on.
+   */
+  async function playerKind(driver: FlashDriver, port: SerialPort): Promise<PlayerKind> {
+    const lines = new LineBuffer()
+    const kind = await driver.playerKind(port, (bytes) => addLog('board', lines.push(bytes))).catch(() => null)
+    return kind ?? 'wifi'
+  }
+
+  /** Shows the screen's serial output without installing anything. */
+  async function watchSerial() {
+    if (running.current) return
+    const driver = activeDriver
+    if (!driver.hasWebSerial()) return
+    running.current = true
+    try {
+      const port = await driver.choosePort()
+      if (!port) return
+      stopWifiLog()
+      await closeLink()
+      setLog([])
+      await openLink(driver, port, false)
+    } catch (error) {
+      fail('usb', error)
+    } finally {
+      running.current = false
+    }
+  }
+
+  async function restartScreen() {
+    await link.current?.restart().catch(() => {})
+  }
+
+  /** The board plugged in, as a hub for the boards it added, over the open USB link; null without one. */
+  function hubPort(): HubPort | null {
+    const open = link.current
+    if (!open) return null
+    return {
+      sendLine: (text) => open.sendLine(text),
+      sendBytes: (bytes) => (open.sendBytes ? open.sendBytes(bytes) : Promise.reject(new Error('This link sends text only.'))),
+      onLine: (listener) => {
+        lineListeners.current.add(listener)
+        return () => lineListeners.current.delete(listener)
+      },
+    }
+  }
+
+  /**
+   * Opens the USB link to the board plugged in, without restarting it, unless it's open already.
+   * Opens a device list the first time, so it must run straight from a click. False when there's
+   * no board to open (the list was closed).
+   */
+  async function ensureLink(): Promise<boolean> {
+    if (link.current) return true
+    const driver = activeDriver
+    if (!driver.hasWebSerial()) return false
+    const port = await driver.choosePort()
+    if (!port) return false
+    stopWifiLog()
+    setLog([])
+    const opened = await openLink(driver, port, false)
+    // Opening it may have restarted it: wait until it's up, restarting it if its radio isn't.
+    const lines = hubPort()
+    if (lines) await hubReady(lines, () => opened.restart(), driver.hubWaitScale ?? 1)
+    return true
+  }
+
+  /** The hub on the open USB link, opening it first if need be. Null when no board was picked. */
+  async function connectHub(): Promise<Hub | null> {
+    if (!(await ensureLink())) return null
+    const port = hubPort()
+    return port ? new Hub(port) : null
+  }
+
+  /**
+   * By radio through the board plugged in to the boards it added, one after another. With `last`
+   * false, more follows (this board over USB), so it doesn't say it's done. True if it all went.
+   */
+  async function sendThroughHub(to: LinkedBoard[], last = true): Promise<boolean> {
+    const driver = activeDriver
+    if (!driver.hasWebSerial()) {
+      setState({ phase: 'error', route: 'link', problem: 'no-serial' })
+      return false
+    }
+    try {
+      const hub = await connectHub()
+      if (!hub) {
+        setState({ phase: 'idle' })
+        return false
+      }
+      setState({ phase: 'preparing', route: 'link' })
+      const image = await prepareImage(driver, false)
+      const header = readMediaHeader(image)
+      for (const [index, board] of to.entries()) {
+        const progress = (fraction: number) =>
+          setState({ phase: 'sending', route: 'link', fraction: (index + fraction) / to.length, to: board.name })
+        progress(0)
+        await hub.sendMedia(board.mac, image, progress)
+        if (header) updateLinkedBoard(board.mac, { on: true, kind: null, crc32: header.crc32, length: header.length })
+      }
+      if (last) setState({ phase: 'done', route: 'link', wifi: false })
+      return true
+    } catch (error) {
+      fail('link', error)
+      return false
+    }
+  }
+
+  /** Sends one of the player's commands over the open USB link. False when there isn't one. */
+  async function sendLine(text: string): Promise<boolean> {
+    const open = link.current
+    if (!open) return false
+    try {
+      await open.sendLine(text)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Every time after: send straight to the screen on the Wi-Fi, from this page. */
+  async function sendWirelessly(known: KnownDevice) {
+    const driver = activeDriver
+    setState({ phase: 'preparing', route: 'wifi' })
+    try {
+      const image = await prepareImage(driver)
+      setState({ phase: 'sending', route: 'wifi', fraction: null })
+      await driver.sendInPage(known, image, screen)
+      markSent()
+      setState({ phase: 'done', route: 'wifi', wifi: true })
+      // Show what the screen says about it, unless USB is already showing its log.
+      if (!link.current) startWifiLog(known)
+    } catch (error) {
+      fail('wifi', error)
+    }
+  }
+
+  /**
+   * For browsers that won't let this page reach the screen: hand the picture to the screen's own
+   * page in a small window. Opens a window, so it must run straight from a click.
+   */
+  async function sendThroughScreenPage(known: KnownDevice) {
+    const driver = activeDriver
+    let popup: Window
+    try {
+      popup = driver.openScreenWindow()
+    } catch (error) {
+      fail('wifi', error)
+      return
+    }
+    setState({ phase: 'preparing', route: 'wifi' })
+    try {
+      const image = await prepareImage(driver)
+      setState({ phase: 'sending', route: 'wifi', fraction: 0 })
+      await driver.sendOverWifi(popup, known, image, screen, (fraction) =>
+        setState({ phase: 'sending', route: 'wifi', fraction }),
+      )
+      markSent()
+      setState({ phase: 'done', route: 'wifi', wifi: true })
+      if (!link.current) startWifiLog(known)
+    } catch (error) {
+      if (!popup.closed) popup.close()
+      fail('wifi', error)
+    }
   }
 
   function run(task: () => Promise<void>) {
@@ -267,12 +546,36 @@ export function useFlash({ screen, budget, source, identity, brightness, readsLo
   }
 
   function startWifi() {
+    if (!wifiEnabled()) return
     const known = readKnownDevice()
     if (known) run(() => sendWirelessly(known))
   }
 
-  /** Finds the screen from what was typed, checks it's there (GET /info), and uses it from now on. */
+  // Opens a device list, so it must run straight from a click.
+  function startUsb() {
+    run(() => sendOverUsb())
+  }
+
+  /**
+   * May open a device list, so it must run straight from a click. By radio to `to`, then, with
+   * `self`, to this board over USB on the same connection.
+   */
+  function startLinked(to: LinkedBoard[], self = false) {
+    if (!to.length) return
+    run(async () => {
+      if ((await sendThroughHub(to, !self)) && self) await sendOverUsb(linkPort.current, to.length)
+    })
+  }
+
+  function startScreenPage() {
+    if (!wifiEnabled()) return
+    const known = readKnownDevice()
+    if (known) run(() => sendThroughScreenPage(known))
+  }
+
+  /** Finds the screen from what was typed, checks it's there, and sends over Wi-Fi to it from now on. */
   async function connectScreen(input: string) {
+    if (!wifiEnabled()) return
     const url = screenAddress(input)
     if (!url) {
       setConnect({ status: 'failed', url: null, problem: 'bad-address' })
@@ -281,47 +584,28 @@ export function useFlash({ screen, budget, source, identity, brightness, readsLo
     setConnect({ status: 'checking', url })
     try {
       const found = await activeDriver.findScreen(url, screen)
-      setInfo(found.info)
-      remember([found.url, ...(found.localUrl ? [found.localUrl] : [])], found.info)
+      remember([found.url, ...(found.localUrl ? [found.localUrl] : [])])
       setConnect({ status: 'idle' })
     } catch (error) {
       const problem = error instanceof WifiError && error.problem === 'other-screen' ? 'other-screen' : 'unreachable'
-      setConnect({ status: 'failed', url, problem, detail: error instanceof Error ? error.message : undefined })
+      setConnect({ status: 'failed', url, problem })
     }
   }
 
-  /** Asks the known screen for GET /info again. */
-  async function checkScreen() {
-    const known = readKnownDevice()
-    if (!known) return
-    setConnect({ status: 'checking', url: known.url })
-    for (const url of [known.url, known.localUrl].filter((value): value is string => Boolean(value))) {
-      try {
-        const found = await activeDriver.findScreen(url, screen)
-        setInfo(found.info)
-        setConnect({ status: 'idle' })
-        return
-      } catch (error) {
-        setConnect({
-          status: 'failed',
-          url,
-          problem: error instanceof WifiError && error.problem === 'other-screen' ? 'other-screen' : 'unreachable',
-          detail: error instanceof Error ? error.message : undefined,
-        })
-      }
-    }
+  /**
+   * For browsers that won't let this page check the screen: keep the address anyway, so the
+   * screen's own page can take pictures.
+   */
+  function keepAddress(url: string) {
+    remember([url])
+    setConnect({ status: 'idle' })
   }
 
   /** Forgets the screen, to connect to another. */
   function forgetScreen() {
-    const known = readKnownDevice()
-    stopWifiLog()
     saveKnownDevice(null)
-    if (known) forgetSavedScreen(known.url)
     setDevice(null)
-    setInfo(null)
     setConnect({ status: 'idle' })
-    addAppLog('app', 'forgot the screen')
   }
 
   /** Clears a finished or failed send's message. */
@@ -329,28 +613,63 @@ export function useFlash({ screen, budget, source, identity, brightness, readsLo
     setState((current) => (current.phase === 'done' || current.phase === 'error' ? { phase: 'idle' } : current))
   }, [])
 
+  async function submitWifi(ssid: string, password: string) {
+    const open = link.current
+    if (!open) return
+    setState({ phase: 'joining' })
+    try {
+      const urls = await open.joinWifi(ssid, password)
+      const found = remember(urls)
+      setState({ phase: 'done', route: 'usb', wifi: Boolean(found) })
+    } catch {
+      setState({ phase: 'wifi-setup', failed: true })
+    }
+  }
+
+  function skipWifi() {
+    setState({ phase: 'done', route: 'usb', wifi: false })
+  }
+
   return {
     state,
     device,
-    info,
+    board,
+    chooseBoard,
     log,
     expected,
+    monitoring,
     onScreen,
+    usbAvailable: activeDriver.hasWebSerial(),
     startWifi,
+    startUsb,
+    startLinked,
+    /** The board plugged in as a hub; opens the USB link if need be (so: from a click). */
+    connectHub,
+    /** The hub on the USB link if it's open already; null if it isn't. */
+    hub: () => {
+      const port = hubPort()
+      return port ? new Hub(port) : null
+    },
+    /** The board's lines and commands on the USB link if it's open already; null if it isn't. */
+    port: hubPort,
+    /** The same, opening the USB link first if need be (so: from a click). */
+    connectPort: async () => ((await ensureLink()) ? hubPort() : null),
+    startScreenPage,
     dismiss,
+    submitWifi,
+    skipWifi,
     wifiLog,
-    lastHeard,
     startWifiLog: () => startWifiLog(),
     stopWifiLog,
-    clearLog: () => setLog([]),
     connect,
     connectScreen: (input: string) => void connectScreen(input),
-    checkScreen: () => void checkScreen(),
+    keepAddress,
     forgetScreen,
-    /** Sends over Wi-Fi go to the screen at these addresses (found, set up, or from its log). */
-    useScreen: (url: string, localUrl: string | null, found?: ScreenInfo) => {
-      if (found) setInfo(found)
-      remember([url, ...(localUrl ? [localUrl] : [])], found)
-    },
+    /** Sends over Wi-Fi go to the screen at these addresses (from its log). */
+    useScreen: (url: string, localUrl: string | null) => void remember([url, ...(localUrl ? [localUrl] : [])]),
+    watchSerial: () => void watchSerial(),
+    restartScreen: () => void restartScreen(),
+    sendLine,
+    stopSerial: () => void closeLink(),
   }
 }

@@ -9,23 +9,18 @@ export const PAGES = [
   { id: 'shots', path: '/shots', label: 'Shots' },
   { id: 'forehead', path: '/forehead', label: 'Forehead' },
   { id: 'bottle', path: '/bottle', label: 'Bottle' },
-  // The app's own pages, where the website has Boards and Proximity (Link needs USB).
-  { id: 'screen', path: '/screen', label: 'Screen' },
-  { id: 'setup', path: '/setup', label: 'Setup' },
-  { id: 'logs', path: '/logs', label: 'Logs' },
+  { id: 'boards', path: '/boards', label: 'Boards' },
+  { id: 'proximity', path: '/proximity', label: 'Proximity' },
 ] as const
 
 export type PageId = (typeof PAGES)[number]['id']
 
-/**
- * The dock's four sections, as on ashleychung.xyz; each page belongs to one. In the app, link is
- * about reaching your screen over Wi-Fi: finding it, setting up its Wi-Fi, and its logs.
- */
+/** The dock's four sections, as on ashleychung.xyz; each page belongs to one. */
 export const SECTIONS = [
   { id: 'index', label: 'index', title: 'Home', pages: ['home'] },
   { id: 'show', label: 'show', title: 'Show', pages: ['pictures', 'screens', 'text'] },
   { id: 'play', label: 'play', title: 'Play', pages: ['shots', 'forehead', 'bottle'] },
-  { id: 'link', label: 'link', title: 'Link', pages: ['screen', 'setup', 'logs'] },
+  { id: 'link', label: 'link', title: 'Link', pages: ['boards', 'proximity'] },
 ] as const satisfies readonly { id: string; label: string; title: string; pages: readonly PageId[] }[]
 
 export type Section = (typeof SECTIONS)[number]

@@ -1,9 +1,9 @@
 # Players with Wi-Fi on
 
-The app only talks to a screen over Wi-Fi, but the players the website installs have had
-Wi-Fi off since 1.6.1 (their radio runs the Link between boards instead). So the app can't
-reach a screen running any of them. This folder has the website's newest player, **1.23.0**,
-built with Wi-Fi on for each board the website builds for:
+The app sends over Wi-Fi first, but the players the website installs have had Wi-Fi off since
+1.6.1 (their radio runs the Link between boards instead), so a screen running one only takes
+sends over USB. This folder has the website's newest player, **1.23.0**, built with Wi-Fi on for
+each board the website builds for:
 
 | Folder | Board | Chip | Player |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ own settings for each board (`firmware/sdkconfig.defaults` and `sdkconfig.board.
 - **Wi-Fi on** ([`sdkconfig.wifi`](sdkconfig.wifi)). The screen joins your Wi-Fi and is found as
   `esper-xxxxxx.local` and by Bonjour. It takes pictures, signs and games over Wi-Fi
   (`POST /media`) and keeps its log for `GET /log`. With no Wi-Fi saved, or one it can't reach
-  for a while, it opens the `ESPER-XXXXXX` set-up hotspot, which the app's **link → setup** page
+  for a while, it opens the `ESPER-XXXXXX` set-up hotspot, which the app's set-up
   uses.
 - **The Link off**, as the website's own settings do whenever Wi-Fi is on (both need the one
   radio). So there's no Proximity, no running several screens from one, and no passing
@@ -55,9 +55,14 @@ Forehead, Spin the Bottle, the clock, the button and the gyro.
 
 ## Installing one
 
-It takes USB, from a computer. The app can't do it: it has no USB, and a player can't take a
-new player over Wi-Fi. The website only installs its own builds, so use **esptool**,
-Espressif's flashing tool:
+**From the app:** plug the screen into the phone and send anything over USB. The app carries
+these builds (a copy in `public/firmware/esper-1.9-wifi/`, checked against this folder by
+`src/flash/firmwareFiles.test.ts`) and the website's own. It installs the kind the screen runs:
+one with Wi-Fi gets this build again, a website player gets the website's, and a screen that
+says neither (a new board) gets this build. Then it asks for your Wi-Fi over USB.
+
+**From a computer:** the website only installs its own builds, so use **esptool**, Espressif's
+flashing tool:
 
 1. Get esptool: `python -m pip install esptool`. On the Windows PC, ESP-IDF's Python already has
    it (esptool 5.7):
@@ -87,7 +92,7 @@ Espressif's flashing tool:
    settings, because only the start of the flash is written. A screen that had an older player
    with Wi-Fi (like `esper-49f5c0`'s 1.4.0) should still have its Wi-Fi details, kept by ESP-IDF's
    Wi-Fi driver, and join that Wi-Fi again. Otherwise it opens its `ESPER-XXXXXX` hotspot: give it
-   your Wi-Fi from the app's **link → setup** page, and from then on the app finds it on your
+   your Wi-Fi from the app's set-up (or over USB from the app), and from then on the app finds it on your
    Wi-Fi.
 
 To go back to the website's player, install it from the website as usual. That puts the
@@ -122,6 +127,7 @@ powershell -ExecutionPolicy Bypass -File firmware\build-wifi-players.ps1
 ```
 
 It builds all three, rewrites `esper-1.9-wifi\` and `SHA256SUMS`, and leaves the website
-checkout as it was. A board with its own `sdkconfig.wifi.<board>` (only `c3-mini` so far) gets
+checkout as it was. Copy the new builds to `public/firmware/esper-1.9-wifi/` too (without
+`SHA256SUMS`); `npm test` fails until the two match. A board with its own `sdkconfig.wifi.<board>` (only `c3-mini` so far) gets
 it on top, and the script stops if any of its settings didn't make it into the build. Keep this
 folder the same in the Android and iPhone repos.

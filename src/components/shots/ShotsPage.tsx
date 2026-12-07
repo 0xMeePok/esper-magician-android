@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { FlashSource } from '../../flash/deviceAsset.ts'
+import { needsChromeMessage } from '../../flash/copy.ts'
 import { SHOTS_TYPE } from '../../flash/mediaImage.ts'
 import type { LogLine } from '../../flash/serialLog.ts'
-import { useFlash } from '../../flash/useFlash.ts'
+import { busy as flashBusy, useFlash } from '../../flash/useFlash.ts'
 import { mediaBudget } from '../../flashLayout.ts'
 import { SCREEN, SCREEN_ID } from '../../screens.ts'
 import {
@@ -23,6 +24,7 @@ import {
   type Turn,
 } from '../../shots/shotsCore.ts'
 import { ORIENTATION_CHOICES, type Orientation } from '../../text/design.ts'
+import { targetBoards, targetsSelf, useLinked, useSendTarget } from '../../link/linked.ts'
 import FlashPanel from '../FlashPanel.tsx'
 import Footer from '../Footer.tsx'
 import Header from '../Header.tsx'
@@ -89,25 +91,62 @@ export default function ShotsPage() {
     },
     identity: () => ({ item: 'shots', version: '1' }),
   })
-  // Over Wi-Fi the page follows the screen's count from its log; a count, drink or way up set here
-  // reaches the screen with the next send. (The website's live USB commands, `shots N`, and its
-  // Link boards aren't in the app.)
-  const fromTarget = useCallback((text: string) => !NOTE.test(text), [])
+  const connected = flash.monitoring
+  const { sendLine, hub } = flash
 
-  /** A new count from this page or from the screen: shown, and kept for the next send. */
-  const commit = useCallback((next: number) => {
-    setCount(next)
-    keepCount(next)
-  }, [])
+  // The count and look go to the boards the sends go to: this one, boards it added (by radio), or both.
+  const linked = useLinked()
+  const target = useSendTarget()
+  const radio = useMemo(() => targetBoards(target, linked), [target, linked])
+  const self = targetsSelf(target, linked)
+  const toScreen = useCallback(
+    (line: string) => {
+      if (self) void sendLine(line)
+      if (!radio) return
+      const through = hub()
+      if (!through) return
+      void (async () => {
+        for (const board of radio) await through.command(board.mac, line).catch(() => {})
+      })()
+    },
+    [self, radio, sendLine, hub],
+  )
+  /** Lines from the board the page follows: this one's own, or a linked one's passed on. */
+  const fromTarget = useCallback(
+    (text: string) => {
+      const note = text.match(NOTE)
+      if (note === null) return self
+      return radio !== null && radio.some((board) => board.mac === note[1])
+    },
+    [self, radio],
+  )
 
-  /** Another drink, way up or placement: shown, and kept for the next send. */
-  const changeLook = useCallback((next: Look) => {
-    const s = shots.current!
-    setShotsLook(s, next.drink, next.turn)
-    place.current = next.place
-    setLook(next)
-    keepLook(next)
-  }, [])
+  /** A new count from this page: shown, kept, and sent to the screen if it's connected. */
+  const commit = useCallback(
+    (next: number, fromScreen = false) => {
+      setCount(next)
+      keepCount(next)
+      if (!fromScreen && connected) toScreen(`shots ${next}`)
+    },
+    [connected, toScreen],
+  )
+
+  /** Another drink, way up or placement: shown, kept, and sent to the screen if it's connected. */
+  const changeLook = useCallback(
+    (next: Look, fromScreen = false) => {
+      const s = shots.current!
+      const before = { drink: s.drink, turn: s.turn, place: place.current }
+      setShotsLook(s, next.drink, next.turn)
+      place.current = next.place
+      setLook(next)
+      keepLook(next)
+      if (fromScreen || !connected) return
+      if (next.drink !== before.drink) toScreen(`shots drink ${next.drink}`)
+      if (next.turn !== before.turn) toScreen(`shots turn ${next.turn}`)
+      if (next.place !== before.place) toScreen(`shots place ${next.place}`)
+    },
+    [connected, toScreen],
+  )
 
   function set(next: number) {
     const s = shots.current!
@@ -133,7 +172,7 @@ export default function ShotsPage() {
     const reported = Number(match[1])
     if (reported !== shots.current!.count) {
       setShotsCount(shots.current!, reported)
-      commit(reported)
+      commit(reported, true)
     }
   }, [flash.log, commit, fromTarget])
 
@@ -152,7 +191,7 @@ export default function ShotsPage() {
       place: (where < 0 ? place.current : where) as Place,
     }
     const s = shots.current!
-    if (next.drink !== s.drink || next.turn !== s.turn || next.place !== place.current) changeLook(next)
+    if (next.drink !== s.drink || next.turn !== s.turn || next.place !== place.current) changeLook(next, true)
   }, [flash.log, changeLook, fromTarget])
 
   // The preview plays at the screen's pace.
@@ -235,23 +274,39 @@ export default function ShotsPage() {
             state={flash.state}
             blocked={null}
             screenUrl={flash.device?.url ?? null}
+            connect={flash.connect}
+            onConnect={flash.connectScreen}
+            onKeepAddress={flash.keepAddress}
+            onForgetScreen={flash.forgetScreen}
+            usbAvailable={flash.usbAvailable}
+            board={flash.board}
+            onChooseBoard={flash.chooseBoard}
             onStartWifi={flash.startWifi}
+            onStartUsb={flash.startUsb}
+            onStartLinked={flash.startLinked}
+            onStartScreenPage={flash.startScreenPage}
             onDismiss={flash.dismiss}
+            onSubmitWifi={(ssid, password) => void flash.submitWifi(ssid, password)}
+            onSkipWifi={flash.skipWifi}
           />
           <p className="helper shots-page__send-note">
             Sending puts the shot counter on your screen: {drinkLabel.toLowerCase()}, {standing}, {placed}, starting from {count}.
           </p>
-          {flash.device ? (
+          {flash.usbAvailable || flash.device ? (
             <SerialPanel
               log={flash.log}
               expected={flash.expected}
-              knownUrl={flash.device.url}
+              monitoring={flash.monitoring}
+              busy={flashBusy(flash.state)}
+              onWatch={flash.watchSerial}
+              onRestart={flash.restartScreen}
+              onStop={flash.stopSerial}
+              knownUrl={flash.device?.url ?? null}
+              onUseScreen={flash.useScreen}
+              usbAvailable={flash.usbAvailable}
               wifiLog={flash.wifiLog}
-              lastHeard={flash.lastHeard}
-              onStart={flash.startWifiLog}
-              onStop={flash.stopWifiLog}
-              onClear={flash.clearLog}
-              onUseScreen={(url, localUrl) => flash.useScreen(url, localUrl)}
+              onWatchWifi={flash.startWifiLog}
+              onStopWifi={flash.stopWifiLog}
             />
           ) : null}
         </div>
@@ -304,15 +359,21 @@ export default function ShotsPage() {
               {typed !== null && !typedOk ? <p className="board-error">A whole number from 0 to {SHOTS_MAX}.</p> : null}
             </form>
             <div className="shots-count__link" aria-live="polite">
-              {!flash.device ? (
-                <p className="helper">Find your screen (link → screen) to follow its count here over Wi-Fi.</p>
-              ) : absent ? (
-                <p className="board-error">Your screen isn’t showing the shot counter yet. Send it first.</p>
+              {connected ? (
+                absent ? (
+                  <p className="board-error">Your screen isn’t showing the shot counter yet. Send it over USB first.</p>
+                ) : (
+                  <p className="helper">Connected: the count changes on your screen too.</p>
+                )
+              ) : flash.usbAvailable ? (
+                <>
+                  <p className="helper">With your screen plugged in, connect to change its count from here. Tips on the screen show up here too.</p>
+                  <button type="button" className="button button-file" onClick={flash.watchSerial} disabled={flashBusy(flash.state)}>
+                    Connect over USB
+                  </button>
+                </>
               ) : (
-                <p className="helper">
-                  Tips on your screen show up here, read from its log over Wi-Fi. A count, drink or way up set here reaches the screen
-                  when you send again.
-                </p>
+                <p className="helper">{needsChromeMessage()}</p>
               )}
             </div>
           </section>

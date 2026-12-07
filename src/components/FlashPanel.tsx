@@ -1,220 +1,185 @@
 import { useId, useState, type FormEvent } from 'react'
-import { FLASH_COPY, problemMessage } from '../flash/copy.ts'
-import type { KnownDevice } from '../flash/deviceStore.ts'
-import { toggleSendTo, useScreens } from '../flash/screens.ts'
+import { boardFor, boards, type BoardId } from '../boards.ts'
+import { wifiEnabled } from '../features.ts'
+import { FLASH_COPY, needsChromeMessage, problemMessage } from '../flash/copy.ts'
 import { busy, type ConnectState, type FlashState } from '../flash/useFlash.ts'
-import type { ScreenInfo } from '../flash/wifi.ts'
-import { navigate } from '../route.ts'
+import type { LinkedBoard } from '../link/hubLines.ts'
+import { SELF, targetBoards, targetName, targetsSelf, toggleSendTarget, useLinked, useSendTarget, type Linked, type SendTarget } from '../link/linked.ts'
 import './flash-panel.css'
+
+type FlashPanelProps = {
+  state: FlashState
+  /** Why nothing can be sent right now, or null when it can. */
+  blocked: string | null
+  /** The screen's Wi-Fi address, once this browser knows it. */
+  screenUrl: string | null
+  connect: ConnectState
+  onConnect: (input: string) => void
+  onKeepAddress: (url: string) => void
+  onForgetScreen: () => void
+  /** False when this browser can't use USB (Safari, Firefox, phones). */
+  usbAvailable: boolean
+  /** The board picked for USB installs, or null before one is picked. */
+  board: BoardId | null
+  onChooseBoard: (id: BoardId) => void
+  onStartWifi: () => void
+  onStartUsb: () => void
+  /** The small-window route, for browsers that can't reach the screen from this page. */
+  onStartScreenPage: () => void
+  onDismiss: () => void
+  onSubmitWifi: (ssid: string, password: string) => void
+  onSkipWifi: () => void
+  /**
+   * Sends by radio through the board plugged in to boards it added (the Boards page). Without it,
+   * sends only go to the board plugged in.
+   */
+  /** By radio to `to`, then, with `self`, to this board over USB too. */
+  onStartLinked?: (to: LinkedBoard[], self: boolean) => void
+}
 
 function percent(fraction: number): number {
   return Math.round(Math.max(0, Math.min(1, fraction)) * 100)
 }
 
-type SendProps = {
-  state: FlashState
-  /** Why nothing can be sent right now, or null when it can. */
-  blocked: string | null
-  /** The screen's Wi-Fi address, once this app knows it. */
-  screenUrl: string | null
-  onStartWifi: () => void
-  onDismiss: () => void
-}
-
-/**
- * "Send over Wi-Fi" and how it is going, with a "Send to" list once the app knows more than one
- * screen. The website's USB buttons, board picker and Link targets aren't here: the app is Wi-Fi only.
- */
-export default function FlashPanel({ state, blocked, screenUrl, onStartWifi, onDismiss }: SendProps) {
+export default function FlashPanel(props: FlashPanelProps) {
+  const { state, blocked, usbAvailable } = props
+  const wifi = wifiEnabled()
+  const wireless = wifi && props.screenUrl !== null
   const helperId = useId()
-  const { screens, sendTo } = useScreens()
   const working = busy(state)
-  const ticked = screens.filter((screen) => sendTo.includes(screen.url))
-  const many = screenUrl !== null && screens.length > 1 && ticked.length > 1
-  const disabled = working || blocked !== null || screenUrl === null
-  const helper = blocked ?? (screenUrl ? (many ? FLASH_COPY.helperMany : FLASH_COPY.helperWifi) : FLASH_COPY.connectFirst)
+  const held = working || blocked !== null || state.phase === 'wifi-setup'
+  const wifiDisabled = held || !wireless
+  const usbDisabled = held || !usbAvailable || props.board === null
+  const linked = useLinked()
+  const target = useSendTarget()
+  const canLink = Boolean(props.onStartLinked) && linked.children.length > 0
+  // Null: only this board, over USB (or Wi-Fi) as before.
+  const to = canLink ? targetBoards(target, linked) : null
+  // This board too, over USB once the others have it.
+  const self = to !== null && targetsSelf(target, linked)
+
+  // Why a button that looks available can't go yet, said when it's clicked.
+  const [why, setWhy] = useState<string | null>(null)
+  let helper: string = !wifi ? FLASH_COPY.helperUsb : wireless ? FLASH_COPY.helperWifi : FLASH_COPY.connectFirst
+  if (to) helper = self ? FLASH_COPY.linkedSelfHelper : FLASH_COPY.linkedHelper
+  if (blocked) helper = blocked
+  else if (why) helper = why
+
   return (
     <section className="flash" aria-label="Put it on your screen">
-      {screenUrl && screens.length > 1 ? <SendTo current={screenUrl} disabled={working} /> : null}
-      <div className="flash__buttons flash__buttons--one">
-        <button
-          type="button"
-          className="button button-primary flash__button"
-          aria-describedby={helperId}
-          aria-disabled={disabled || undefined}
-          onClick={() => {
-            if (!disabled) onStartWifi()
-          }}
-        >
-          {many ? FLASH_COPY.sendToMany(ticked.length) : FLASH_COPY.sendWifi}
-        </button>
+      {canLink ? <SendTo linked={linked} target={target} disabled={working} /> : null}
+      {wifi && !to ? <ScreenConnect {...props} disabled={working} /> : null}
+      <div className={`flash__buttons${to ? ' flash__buttons--one' : ''}`}>
+        {to ? (
+          <SendButton
+            label={FLASH_COPY.sendLinked(targetName(target, linked))}
+            disabled={held || !usbAvailable || (self && props.board === null)}
+            describedBy={helperId}
+            onClick={() => {
+              setWhy(null)
+              props.onStartLinked?.(to, self)
+            }}
+            onBlocked={() => setWhy(!usbAvailable ? needsChromeMessage() : self && props.board === null ? FLASH_COPY.pickBoard : null)}
+          />
+        ) : null}
+        {wifi && !to ? (
+          <SendButton label={FLASH_COPY.sendWifi} disabled={wifiDisabled} describedBy={helperId} onClick={props.onStartWifi} />
+        ) : null}
+        {!to ? (
+          <SendButton
+            label={FLASH_COPY.sendUsb}
+            disabled={usbDisabled}
+            describedBy={helperId}
+            onClick={() => {
+              setWhy(null)
+              props.onStartUsb()
+            }}
+            onBlocked={() => setWhy(!usbAvailable ? needsChromeMessage() : props.board === null ? FLASH_COPY.pickBoard : null)}
+          />
+        ) : null}
       </div>
       <p id={helperId} className="helper flash__helper">
-        {screenUrl && !many ? (
-          <>
-            {FLASH_COPY.sendingTo} <code>{screenUrl}</code>.{' '}
-          </>
-        ) : null}
         {helper}
       </p>
-      {screenUrl ? null : (
-        <button type="button" className="button button-file" onClick={() => navigate('screen')}>
-          {FLASH_COPY.findScreen}
-        </button>
-      )}
-      <FlashStatus state={state} onDismiss={onDismiss} />
+      <FlashStatus {...props} />
+      {usbAvailable ? (
+        <details className="flash__usb">
+          <summary>
+            {FLASH_COPY.usbSummary} ·{' '}
+            {props.board ? boardFor(props.board).title : FLASH_COPY.pickBoard}
+          </summary>
+          {/* With Wi-Fi off, USB is how every send goes, not only the first. */}
+          {wifi ? (
+            <p className="helper">
+              {FLASH_COPY.usbSummaryHelper} {FLASH_COPY.helperUsb}
+            </p>
+          ) : null}
+          <BoardPicker board={props.board} disabled={working} onChoose={props.onChooseBoard} />
+        </details>
+      ) : null}
     </section>
   )
 }
 
-/** Which of the screens this app knows a send goes to. One stays ticked: a send has to go somewhere. */
-function SendTo({ current, disabled }: { current: string; disabled: boolean }) {
-  const { screens, sendTo } = useScreens()
-  const picked = screens.filter((screen) => sendTo.includes(screen.url)).length
+/** Where sends go: this board, boards it added (by radio, through it), or any mix of them. */
+function SendTo({ linked, target, disabled }: { linked: Linked; target: SendTarget; disabled: boolean }) {
+  const self = targetsSelf(target, linked)
+  const boards = targetBoards(target, linked) ?? []
+  const picked = (self ? 1 : 0) + boards.length
+  const items = [
+    { id: SELF, name: FLASH_COPY.sendToThis, on: true, checked: self },
+    ...linked.children.map((child) => ({ id: child.mac, name: child.name, on: child.on, checked: boards.includes(child) })),
+  ]
   return (
     <fieldset className="flash__send-to">
       <legend className="field__label">{FLASH_COPY.sendTo}</legend>
-      {screens.map((screen) => {
-        const checked = sendTo.includes(screen.url) || (picked === 0 && screen.url === current)
-        return (
-          <label key={screen.url} className="flash__send-to-item">
-            <input
-              type="checkbox"
-              name="send-to"
-              value={screen.url}
-              checked={checked}
-              disabled={disabled || (checked && picked <= 1)}
-              onChange={() => toggleSendTo(screen.url)}
-            />
-            <span>{screen.name}</span>
-            <span className="helper">{screen.url === current ? 'this screen' : new URL(screen.url).host}</span>
-          </label>
-        )
-      })}
+      {items.map((item) => (
+        <label key={item.id} className="flash__send-to-item">
+          <input
+            type="checkbox"
+            name="send-to"
+            value={item.id}
+            checked={item.checked}
+            // One stays ticked: a send has to go somewhere.
+            disabled={disabled || (item.checked && picked === 1)}
+            onChange={() => toggleSendTarget(item.id)}
+          />
+          <span>{item.name}</span>
+          {item.on ? null : <span className="helper">{FLASH_COPY.sendToOff}</span>}
+        </label>
+      ))}
     </fieldset>
   )
 }
 
-function DismissButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" className="flash__dismiss" aria-label={FLASH_COPY.dismiss} title={FLASH_COPY.dismiss} onClick={onClick}>
-      ×
-    </button>
-  )
-}
-
-function FlashStatus({ state, onDismiss }: { state: FlashState; onDismiss: () => void }) {
-  switch (state.phase) {
-    case 'idle':
-      return <p className="visually-hidden" aria-live="polite" />
-    case 'preparing':
-      return (
-        <div className="flash__status" aria-live="polite">
-          <p>{FLASH_COPY.preparing}</p>
-          <div className="flash__bar flash__bar--busy" role="progressbar" aria-label={FLASH_COPY.preparing} />
-        </div>
-      )
-    case 'sending': {
-      const value = percent(state.fraction)
-      const text = state.count > 1 ? `Sending to ${state.to} (${state.index + 1} of ${state.count})…` : FLASH_COPY.sendingWifi
-      return (
-        <div className="flash__status" aria-live="polite">
-          <p>
-            {text} {value}%
-          </p>
-          <div className="flash__bar" role="progressbar" aria-label={text} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
-            <span style={{ width: `${value}%` }} />
-          </div>
-        </div>
-      )
-    }
-    case 'done':
-      return (
-        <div className="flash__status flash__status--done flash__status--dismissable" aria-live="polite">
-          <DismissButton onClick={onDismiss} />
-          <p>{state.to.length > 1 ? `Done. ${state.to.join(', ')} are showing it now.` : FLASH_COPY.done}</p>
-          <p className="helper">{FLASH_COPY.doneSentWifi}</p>
-          {state.failed.map((failure) => (
-            <p key={failure.name} className="board-error">
-              {failure.name}: {failure.why}
-            </p>
-          ))}
-        </div>
-      )
-    case 'error':
-      return (
-        <div className="flash__status flash__status--dismissable" aria-live="assertive">
-          <DismissButton onClick={onDismiss} />
-          <p className="board-error" role="alert">
-            {problemMessage(state.problem, state.detail)}
-          </p>
-        </div>
-      )
-  }
-}
-
-type ConnectProps = {
-  device: KnownDevice | null
-  info: ScreenInfo | null
-  connect: ConnectState
-  disabled: boolean
-  onConnect: (input: string) => void
-  onCheck: () => void
-  onForget: () => void
-}
-
-/** Which screen sends go to, or a box to find it by name or address. */
-export function ScreenConnect({ device, info, connect, disabled, onConnect, onCheck, onForget }: ConnectProps) {
+/** Which screen Wi-Fi sends go to, or a box to find it by name or address. No USB needed. */
+function ScreenConnect({
+  screenUrl,
+  connect,
+  disabled,
+  onConnect,
+  onKeepAddress,
+  onForgetScreen,
+}: FlashPanelProps & { disabled: boolean }) {
   const [input, setInput] = useState('')
   const inputId = useId()
   const helperId = useId()
-  const checking = connect.status === 'checking'
 
-  const failure =
-    connect.status === 'failed' ? (
-      <div aria-live="assertive">
-        <p className="board-error" role="alert">
-          {connect.problem === 'bad-address'
-            ? FLASH_COPY.connectBad
-            : connect.problem === 'other-screen'
-              ? FLASH_COPY.connectOther
-              : FLASH_COPY.connectUnreachable}
-        </p>
-        {connect.detail && connect.problem === 'unreachable' ? <p className="helper">{connect.detail}</p> : null}
-      </div>
-    ) : null
-
-  if (device) {
+  if (screenUrl) {
     return (
-      <section className="panel flash__known" aria-label={FLASH_COPY.connectHeading}>
-        <h2>{FLASH_COPY.connectHeading}</h2>
-        <p className="flash__screen">
-          {FLASH_COPY.sendingTo} <code>{device.url}</code>
-          {device.localUrl && device.localUrl !== device.url ? (
-            <>
-              {' '}
-              (also <code>{device.localUrl}</code>)
-            </>
-          ) : null}
-        </p>
-        {info ? <InfoTable info={info} /> : null}
-        <div className="flash__actions">
-          <button type="button" className="button button-file" onClick={onCheck} disabled={disabled || checking}>
-            {FLASH_COPY.checkAgain}
-          </button>
-          <button type="button" className="button button-file" onClick={onForget} disabled={disabled}>
-            {FLASH_COPY.change}
-          </button>
-        </div>
-        {checking ? <p aria-live="polite">{FLASH_COPY.connecting}</p> : null}
-        {failure}
-      </section>
+      <p className="flash__screen">
+        {FLASH_COPY.sendingTo} <code>{screenUrl}</code>{' '}
+        <button type="button" className="link-button" onClick={onForgetScreen} disabled={disabled}>
+          {FLASH_COPY.change}
+        </button>
+      </p>
     )
   }
 
+  const checking = connect.status === 'checking'
   return (
     <form
-      className="panel flash__connect"
+      className="flash__connect"
       onSubmit={(event: FormEvent) => {
         event.preventDefault()
         if (input.trim() && !checking) onConnect(input)
@@ -234,7 +199,6 @@ export function ScreenConnect({ device, info, connect, disabled, onConnect, onCh
           placeholder={FLASH_COPY.connectPlaceholder}
           autoComplete="off"
           autoCapitalize="none"
-          autoCorrect="off"
           spellCheck={false}
           disabled={disabled}
         />
@@ -243,25 +207,243 @@ export function ScreenConnect({ device, info, connect, disabled, onConnect, onCh
         </button>
       </div>
       {checking ? <p aria-live="polite">{FLASH_COPY.connecting}</p> : null}
-      {failure}
+      {connect.status === 'failed' ? (
+        <div aria-live="assertive">
+          <p className="board-error" role="alert">
+            {connect.problem === 'bad-address'
+              ? FLASH_COPY.connectBad
+              : connect.problem === 'other-screen'
+                ? FLASH_COPY.connectOther
+                : FLASH_COPY.connectUnreachable}
+          </p>
+          {connect.problem === 'unreachable' && connect.url ? (
+            <p className="helper">
+              <button type="button" className="link-button" onClick={() => onKeepAddress(connect.url!)}>
+                {FLASH_COPY.keepAddress}
+              </button>{' '}
+              {FLASH_COPY.keepAddressHelper}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </form>
   )
 }
 
-/** What the screen said about itself in GET /info. */
-export function InfoTable({ info }: { info: ScreenInfo }) {
+function SendButton({
+  label,
+  disabled,
+  describedBy,
+  onClick,
+  onBlocked,
+}: {
+  label: string
+  disabled: boolean
+  describedBy: string
+  onClick: () => void
+  /** Clicked while it can't go. */
+  onBlocked?: () => void
+}) {
   return (
-    <dl className="info-table">
-      <dt>Player</dt>
-      <dd>
-        {info.firmware ?? '?'} {info.version ?? ''}
-      </dd>
-      <dt>Name</dt>
-      <dd>{info.hostname ? `${info.hostname}.local · set-up Wi-Fi ${info.hostname.toUpperCase()}` : '?'}</dd>
-      <dt>Screen</dt>
-      <dd>{info.screen ? `${info.screen.width} × ${info.screen.height}` : '?'}</dd>
-      <dt>Picture space</dt>
-      <dd>{info.capacity ? `${info.capacity.toLocaleString()} bytes` : '?'}</dd>
-    </dl>
+    <button
+      type="button"
+      className="button button-primary flash__button"
+      aria-describedby={describedBy}
+      aria-disabled={disabled || undefined}
+      onClick={() => {
+        if (!disabled) onClick()
+        else onBlocked?.()
+      }}
+    >
+      {label}
+    </button>
+  )
+}
+
+function DismissButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className="flash__dismiss" aria-label={FLASH_COPY.dismiss} title={FLASH_COPY.dismiss} onClick={onClick}>
+      ×
+    </button>
+  )
+}
+
+function BoardPicker({
+  board,
+  disabled,
+  onChoose,
+}: {
+  board: BoardId | null
+  disabled: boolean
+  onChoose: (id: BoardId) => void
+}) {
+  const helperId = useId()
+  return (
+    <fieldset className="flash__boards" aria-describedby={helperId} disabled={disabled}>
+      <legend>{FLASH_COPY.boardHeading}</legend>
+      <p id={helperId} className="helper">
+        {FLASH_COPY.boardHelper}
+      </p>
+      {boards.map((option) => (
+        <label key={option.id} className="flash__board">
+          <input
+            type="radio"
+            name="esper-board"
+            value={option.id}
+            checked={board === option.id}
+            onChange={() => onChoose(option.id)}
+          />
+          <span>
+            <strong>{option.title}</strong>
+            <span className="helper">{option.detail}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
+function FlashStatus({ state, onStartScreenPage, onDismiss, onSubmitWifi, onSkipWifi }: FlashPanelProps) {
+  switch (state.phase) {
+    case 'idle':
+      return <p className="visually-hidden" aria-live="polite" />
+    case 'preparing':
+    case 'restarting':
+    case 'joining': {
+      const text =
+        state.phase === 'preparing' ? FLASH_COPY.preparing : state.phase === 'restarting' ? FLASH_COPY.restarting : FLASH_COPY.joining
+      return (
+        <div className="flash__status" aria-live="polite">
+          <p>{text}</p>
+          <div className="flash__bar flash__bar--busy" role="progressbar" aria-label={text} />
+        </div>
+      )
+    }
+    case 'sending': {
+      const text =
+        state.route === 'link'
+          ? FLASH_COPY.sendingLinked(state.to ?? 'the other board')
+          : state.route === 'usb'
+            ? FLASH_COPY.installing
+            : FLASH_COPY.sendingWifi
+      if (state.fraction === null) {
+        // No progress to show: the screen draws its own bar while the picture arrives.
+        return (
+          <div className="flash__status" aria-live="polite">
+            <p>{text}</p>
+            <div className="flash__bar flash__bar--busy" role="progressbar" aria-label={text} />
+          </div>
+        )
+      }
+      const value = percent(state.fraction)
+      return (
+        <div className="flash__status" aria-live="polite">
+          <p>
+            {text} {value}%
+          </p>
+          <div
+            className="flash__bar"
+            role="progressbar"
+            aria-label={text}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={value}
+          >
+            <span style={{ width: `${value}%` }} />
+          </div>
+        </div>
+      )
+    }
+    case 'wifi-setup':
+      return wifiEnabled() ? <WifiForm failed={state.failed} onSubmit={onSubmitWifi} onSkip={onSkipWifi} /> : null
+    case 'done':
+      return (
+        <div className="flash__status flash__status--done flash__status--dismissable" aria-live="polite">
+          <DismissButton onClick={onDismiss} />
+          <p>{state.linked ? FLASH_COPY.doneBoth : state.route === 'link' ? FLASH_COPY.doneLinked : FLASH_COPY.done}</p>
+          <p className="helper">
+            {state.route === 'link' || state.linked
+              ? null
+              : !wifiEnabled() || state.usbOnly
+              ? FLASH_COPY.doneUsbOnly
+              : state.route === 'wifi'
+                ? FLASH_COPY.doneSentWifi
+                : state.wifi
+                  ? FLASH_COPY.doneWifi
+                  : FLASH_COPY.doneNoWifi}
+          </p>
+        </div>
+      )
+    case 'error':
+      return (
+        <div className="flash__status flash__status--dismissable" aria-live="assertive">
+          <DismissButton onClick={onDismiss} />
+          <p className="board-error" role="alert">
+            {problemMessage(state.problem, state.detail)}
+          </p>
+          {state.route === 'wifi' && state.problem === 'unreachable' ? (
+            <>
+              <button type="button" className="button button-file" onClick={onStartScreenPage}>
+                {FLASH_COPY.screenPage}
+              </button>
+              <p className="helper">{FLASH_COPY.screenPageHelper}</p>
+            </>
+          ) : null}
+        </div>
+      )
+  }
+}
+
+function WifiForm({
+  failed,
+  onSubmit,
+  onSkip,
+}: {
+  failed: boolean
+  onSubmit: (ssid: string, password: string) => void
+  onSkip: () => void
+}) {
+  const [ssid, setSsid] = useState('')
+  const [password, setPassword] = useState('')
+  const headingId = useId()
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (ssid.trim()) onSubmit(ssid.trim(), password)
+  }
+
+  return (
+    <form className="flash__wifi" aria-labelledby={headingId} onSubmit={submit}>
+      <p className="flash__done">{FLASH_COPY.done}</p>
+      <h3 id={headingId}>{FLASH_COPY.wifiHeading}</h3>
+      <p className="helper">{FLASH_COPY.wifiHelper}</p>
+      {failed ? (
+        <p className="board-error" role="alert">
+          {FLASH_COPY.wifiFailed}
+        </p>
+      ) : null}
+      <label>
+        {FLASH_COPY.wifiName}
+        <input value={ssid} onChange={(event) => setSsid(event.target.value)} autoComplete="off" required maxLength={32} />
+      </label>
+      <label>
+        {FLASH_COPY.wifiPassword}
+        <input
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          autoComplete="current-password"
+          maxLength={64}
+        />
+      </label>
+      <div className="flash__actions">
+        <button type="submit" className="button button-primary">
+          {FLASH_COPY.wifiConnect}
+        </button>
+        <button type="button" className="button button-file" onClick={onSkip}>
+          {FLASH_COPY.wifiSkip}
+        </button>
+      </div>
+    </form>
   )
 }

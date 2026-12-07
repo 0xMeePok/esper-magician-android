@@ -1,9 +1,13 @@
+import type { BoardId } from '../boards.ts'
+
 /**
- * The screen's log, line by line, read over Wi-Fi (GET /log). `board` lines are the screen's own
- * output; `note` lines are the app's remarks about the stream, such as a gap, and are labelled as
- * such. Every `board` line was received. (The website also has `esptool` lines from USB.)
+ * What came over the screen's USB serial port, line by line. `esptool` lines are esptool-js
+ * reporting what the chip answered while flashing; `board` lines are the screen's own output at
+ * 115200 baud (ROM, bootloader and player logs) or over Wi-Fi (GET /log). `note` lines are the
+ * website's own remarks about the stream, such as a gap, and are labelled as such. Every `esptool`
+ * and `board` line was received.
  */
-export type LogLine = { source: 'board' | 'note'; text: string }
+export type LogLine = { source: 'esptool' | 'board' | 'note'; text: string }
 
 export const MAX_LOG_LINES = 2000
 
@@ -25,7 +29,7 @@ export class LineBuffer {
 }
 
 /** What the website sent, to hold the screen's report up against. */
-export type Expected = { crc32: number; length: number }
+export type Expected = { board: BoardId | null; crc32: number; length: number }
 
 export type CheckStatus = 'ok' | 'bad' | 'waiting'
 export type Check = { id: string; label: string; status: CheckStatus; detail?: string }
@@ -95,14 +99,19 @@ export function checkBoardLog(log: LogLine[], expected: Expected | null): Check[
       : { id: 'boot', label: 'Player started', status: 'waiting' },
   )
 
-  // Players before 1.14.0 add the button's GPIO to this line. The app has no board picker (that
-  // was for USB installs), so this says what the screen reports it was built for.
+  // Players before 1.14.0 add the button's GPIO to this line.
   const board = last(lines, /board ([a-z0-9]+-[a-z0-9]+): .*BLK GPIO (\d+)/)
-  checks.push(
-    board
-      ? { id: 'board', label: `Built for the ${board[1]} board`, status: 'ok', detail: `backlight on GPIO ${board[2]}` }
-      : { id: 'board', label: 'Board it was built for', status: 'waiting' },
-  )
+  if (!board) checks.push({ id: 'board', label: 'Built for your board', status: 'waiting' })
+  else {
+    const detail = `${board[1]}: backlight on GPIO ${board[2]}`
+    const matches = !expected?.board || board[1] === expected.board
+    checks.push({
+      id: 'board',
+      label: matches ? 'Built for your board' : `Built for ${board[1]}, not ${expected?.board}`,
+      status: matches ? 'ok' : 'bad',
+      detail,
+    })
+  }
 
   // A newer "picture" line wins over an older problem, and the other way round.
   const stored = STORED

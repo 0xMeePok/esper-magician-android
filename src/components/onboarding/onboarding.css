@@ -391,3 +391,67 @@
     grid-column: span 1;
   }
 }
+
+/* Moved from the app's own pages (gone, to match the website): what set-up still uses. */
+.discovery__list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.discovery__item {
+  border: var(--line) solid var(--color-line);
+  background: var(--color-page);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.discovery__item code,
+.info-table dd {
+  font-family: var(--font-mono);
+}
+
+.app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.button-small {
+  padding: 6px 12px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.info-table {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 8px 0;
+  font-size: 14px;
+}
+
+.info-table dt {
+  color: var(--color-secondary);
+  font-family: var(--font-mono);
+  text-transform: lowercase;
+}
+
+.info-table dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.setup__networks {
+  border: var(--line) solid var(--color-line);
+  margin: 10px 0;
+  padding: 8px 12px;
+}

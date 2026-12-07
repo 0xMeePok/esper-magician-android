@@ -1,12 +1,11 @@
 // @vitest-environment happy-dom
 import { IDBFactory } from 'fake-indexeddb'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readKnownDevice } from './flash/deviceStore.ts'
-import { reloadScreens } from './flash/screens.ts'
 import { setSetupDriver } from './flash/setup.ts'
-import { setFlashDriver } from './flash/useFlash.ts'
+import { browserDriver, setFlashDriver } from './flash/useFlash.ts'
 import { clearAppLog, formatAppLog } from './native/appLog.ts'
-import { ONBOARDED_KEY, ONBOARDING_PROGRESS_KEY, readOnboarded, resetOnboarding, setOnboardingRequired } from './onboarding.ts'
+import { ONBOARDING_PROGRESS_KEY, readOnboarded, setOnboardingRequired } from './onboarding.ts'
 import { button, calls, click, fakeFlash, fakeSetup, mount, resetCalls, settle, submit, type, unmount, waitFor } from './onboardingTestKit.tsx'
 
 /**
@@ -18,7 +17,8 @@ beforeEach(() => {
   document.body.innerHTML = ''
   globalThis.indexedDB = new IDBFactory()
   localStorage.clear()
-  reloadScreens()
+  // The app runs with the website's Wi-Fi switch on (.env.production).
+  vi.stubEnv('VITE_WIFI', 'true')
   clearAppLog()
   resetCalls()
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -26,6 +26,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   unmount()
   window.history.replaceState(null, '', '/pictures')
   setFlashDriver()
@@ -137,20 +138,27 @@ describe('set-up before anything else', () => {
     expect(readOnboarded()?.screen).toBe('http://192.168.0.31/')
   })
 
-  it('picks up where it was after leaving the app, and starts again from link → setup', async () => {
+  it('picks up where it was after leaving the app', async () => {
     localStorage.setItem(ONBOARDING_PROGRESS_KEY, JSON.stringify({ step: 'network', hotspot: 'ESPER-118AC0' }))
     await mount('/')
     // Back on the step that asks the screen again.
     expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('its wi-fi')
+  })
+
+  it('goes on to sending over USB, where the phone can', async () => {
+    setFlashDriver({ ...browserDriver, hasWebSerial: () => false })
+    await mount('/')
+    expect(text()).not.toContain('It’s plugged into this phone')
     unmount()
 
-    localStorage.setItem(ONBOARDED_KEY, JSON.stringify({ at: 1, screen: 'http://192.168.0.31/' }))
-    resetCalls()
-    await mount('/setup')
+    setFlashDriver({ ...browserDriver, hasWebSerial: () => true })
+    await mount('/')
+    await click(button('It’s plugged into this phone'))
+    expect(text()).toContain('set-up · a screen plugged into this phone')
+    expect(text()).toContain('Send over USB')
+    await click(button('Start using Kybernetics'))
+    expect(readOnboarded()).toMatchObject({ screen: null })
+    expect(window.location.pathname).toBe('/pictures')
     expect(document.querySelector('nav.dock')).toBeTruthy()
-    await click(button('Start set-up'))
-    expect(readOnboarded()).toBeNull()
-    expect(text()).toContain('let’s get your screen talking to your phone')
-    resetOnboarding()
   })
 })

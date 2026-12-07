@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { reloadScreens } from './flash/screens.ts'
 import { setSetupDriver } from './flash/setup.ts'
 import { setFlashDriver } from './flash/useFlash.ts'
 import { clearAppLog } from './native/appLog.ts'
@@ -52,7 +51,8 @@ beforeEach(() => {
   document.body.innerHTML = ''
   globalThis.indexedDB = new IDBFactory()
   localStorage.clear()
-  reloadScreens()
+  // The app runs with the website's Wi-Fi switch on (.env.production).
+  vi.stubEnv('VITE_WIFI', 'true')
   clearAppLog()
   resetCalls()
   android.scans = 0
@@ -63,6 +63,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   unmount()
   window.history.replaceState(null, '', '/pictures')
   setFlashDriver()

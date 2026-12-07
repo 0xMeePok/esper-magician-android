@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import DiscoveryPanel from '../DiscoveryPanel.tsx'
-import { ScreenConnect } from '../FlashPanel.tsx'
 import Footer from '../Footer.tsx'
 import { Brand } from '../Header.tsx'
 import ThemeToggle from '../ThemeToggle.tsx'
 import { problemWords, useSetup } from '../../flash/setup.ts'
+import { FLASH_COPY } from '../../flash/copy.ts'
 import { busy as flashBusy, flashDriver, useFlash } from '../../flash/useFlash.ts'
-import type { ScreenInfo } from '../../flash/wifi.ts'
+import { screenAddress, WifiError, type ScreenInfo } from '../../flash/wifi.ts'
 import { mediaBudget } from '../../flashLayout.ts'
 import { addAppLog } from '../../native/appLog.ts'
 import { useDiscovery } from '../../native/discovery.ts'
@@ -25,7 +25,6 @@ import { ON_ANDROID, ON_IOS } from '../../native/platform.ts'
 import { markOnboarded, ONBOARDING_PROGRESS_KEY } from '../../onboarding.ts'
 import { navigate } from '../../route.ts'
 import { SCREEN, SCREEN_ID } from '../../screens.ts'
-import '../app/app-pages.css'
 import './onboarding.css'
 
 /**
@@ -33,10 +32,11 @@ import './onboarding.css'
  * the home Wi-Fi. Each step is the real thing: the phone's own Wi-Fi scan for the screen's
  * ESPER-XXXXXX hotspot, the screen's GET /status and GET /scan, POST /wifi with the home Wi-Fi's
  * details, then GET /info at the address the screen reports. A screen that is already on the
- * Wi-Fi can be found instead (Bonjour, or its name or address).
+ * Wi-Fi can be found instead (Bonjour, or its name or address), and one plugged into the phone
+ * can skip to sending over USB, which installs the player and asks for the Wi-Fi after.
  */
 
-type Step = 'welcome' | 'power' | 'hotspot' | 'network' | 'back' | 'done' | 'existing'
+type Step = 'welcome' | 'power' | 'hotspot' | 'network' | 'back' | 'done' | 'existing' | 'usb'
 type Progress = { step: Step; hotspot?: string; ssid?: string; url?: string; localUrl?: string | null }
 
 const NUMBERED: readonly { step: Step; label: string }[] = [
@@ -59,7 +59,7 @@ function readProgress(): Progress {
     // Coming back mid-way: the steps that wait on the screen start again from where it can be asked.
     if (value?.step === 'back' && value.url) return value
     if (value?.step === 'network' || value?.step === 'hotspot') return { step: 'hotspot' }
-    if (value?.step === 'power' || value?.step === 'existing') return { step: value.step }
+    if (value?.step === 'power' || value?.step === 'existing' || value?.step === 'usb') return { step: value.step }
   } catch {
     // Nothing kept: start at the beginning.
   }
@@ -78,7 +78,7 @@ function saveProgress(progress: Progress) {
 export default function OnboardingPage() {
   const [progress, setProgressState] = useState<Progress>(readProgress)
   const [found, setFound] = useState<{ url: string; info: ScreenInfo } | null>(null)
-  const flash = useFlash({ screen: SCREEN, budget: mediaBudget(SCREEN_ID), source: NOTHING, identity: () => null, readsLog: false })
+  const flash = useFlash({ screen: SCREEN, budget: mediaBudget(SCREEN_ID), source: NOTHING, identity: () => null })
   const setup = useSetup(() => {
     // Handled below, once /status says it joined.
   })
@@ -118,7 +118,12 @@ export default function OnboardingPage() {
       <ThemeToggle />
       <main className="onboarding__main">
         {step === 'welcome' ? (
-          <Welcome onNew={() => setProgress({ step: 'power' })} onExisting={() => setProgress({ step: 'existing' })} />
+          <Welcome
+            usb={flash.usbAvailable}
+            onNew={() => setProgress({ step: 'power' })}
+            onExisting={() => setProgress({ step: 'existing' })}
+            onUsb={() => setProgress({ step: 'usb' })}
+          />
         ) : (
           <>
             <Steps step={step} />
@@ -144,7 +149,7 @@ export default function OnboardingPage() {
                   url={progress.url}
                   localUrl={progress.localUrl ?? null}
                   onFound={(url, localUrl, info) => {
-                    flash.useScreen(url, localUrl, info)
+                    flash.useScreen(url, localUrl)
                     setFound({ url, info })
                     setProgress({ step: 'done' })
                   }}
@@ -159,6 +164,17 @@ export default function OnboardingPage() {
                   onUse={(url, info) => {
                     setFound({ url, info })
                     setProgress({ step: 'done' })
+                  }}
+                />
+              </Card>
+            ) : null}
+            {step === 'usb' ? (
+              <Card title="Send to it over USB" onBack={() => setProgress({ step: 'welcome' })}>
+                <UsbStep
+                  onStart={() => {
+                    markOnboarded(flash.device?.url ?? null)
+                    addAppLog('wifi', 'set-up: going on with USB')
+                    navigate('pictures')
                   }}
                 />
               </Card>
@@ -183,7 +199,18 @@ export default function OnboardingPage() {
   )
 }
 
-function Welcome({ onNew, onExisting }: { onNew: () => void; onExisting: () => void }) {
+function Welcome({
+  usb,
+  onNew,
+  onExisting,
+  onUsb,
+}: {
+  /** This phone can send over USB (Android with a USB host). */
+  usb: boolean
+  onNew: () => void
+  onExisting: () => void
+  onUsb: () => void
+}) {
   return (
     <section className="onboarding__hero" aria-labelledby="onboarding-heading">
       <div className="onboarding__lead">
@@ -204,6 +231,11 @@ function Welcome({ onNew, onExisting }: { onNew: () => void; onExisting: () => v
           <button type="button" className="button button-file" onClick={onExisting}>
             It’s already on my Wi-Fi
           </button>
+          {usb ? (
+            <button type="button" className="button button-file" onClick={onUsb}>
+              It’s plugged into this phone
+            </button>
+          ) : null}
         </div>
       </div>
     </section>
@@ -229,6 +261,7 @@ function Steps({ step }: { step: Step }) {
   const at = NUMBERED.findIndex((item) => item.step === step)
   const done = step === 'done'
   if (step === 'existing') return <p className="onboarding__steps-alt">set-up · a screen already on your Wi-Fi</p>
+  if (step === 'usb') return <p className="onboarding__steps-alt">set-up · a screen plugged into this phone</p>
   return (
     <ol className="onboarding__steps" aria-label="Set-up steps">
       {NUMBERED.map((item, i) => (
@@ -640,8 +673,8 @@ function BackStep({
         try {
           const screen = await flashDriver().findScreen(address, SCREEN, 4000)
           if (stopped) return
-          addAppLog('wifi', `found the screen on ${ssid} at ${address}: ${screen.info.firmware ?? '?'} ${screen.info.version ?? '?'}`)
-          found.current(url, screen.localUrl ?? localUrl, screen.info)
+          addAppLog('wifi', `found the screen on ${ssid} at ${address}: ${screen.info?.firmware ?? '?'} ${screen.info?.version ?? '?'}`)
+          found.current(url, screen.localUrl ?? localUrl, screen.info ?? {})
           return
         } catch (error) {
           if (stopped) return
@@ -711,7 +744,39 @@ function BackStep({
 /** A screen already on the Wi-Fi: Bonjour, or its name or address, checked with GET /info. */
 function ExistingStep({ flash, onUse }: { flash: ReturnType<typeof useFlash>; onUse: (url: string, info: ScreenInfo) => void }) {
   const discovery = useDiscovery(true)
-  const device = flash.device
+  const [found, setFound] = useState<{ url: string; info: ScreenInfo } | null>(null)
+  const [input, setInput] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const inputId = useId()
+  const helperId = useId()
+  const working = flashBusy(flash.state) || checking
+
+  function choose(url: string, localUrl: string | null, info: ScreenInfo = {}) {
+    flash.useScreen(url, localUrl)
+    setFound({ url, info })
+    setProblem(null)
+  }
+
+  async function check(event: FormEvent) {
+    event.preventDefault()
+    const url = screenAddress(input)
+    if (!url) {
+      setProblem(FLASH_COPY.connectBad)
+      return
+    }
+    setChecking(true)
+    setProblem(null)
+    try {
+      const screen = await flashDriver().findScreen(url, SCREEN)
+      choose(screen.url, screen.localUrl, screen.info ?? {})
+    } catch (error) {
+      setProblem(error instanceof WifiError && error.problem === 'other-screen' ? FLASH_COPY.connectOther : FLASH_COPY.connectUnreachable)
+    } finally {
+      setChecking(false)
+    }
+  }
+
   return (
     <div className="onboarding__existing">
       <p>Your phone needs to be on the same Wi-Fi as the screen.</p>
@@ -720,29 +785,79 @@ function ExistingStep({ flash, onUse }: { flash: ReturnType<typeof useFlash>; on
         problem={discovery.problem}
         screens={discovery.screens}
         ignored={discovery.ignored}
-        knownUrl={device?.url ?? null}
+        knownUrl={found?.url ?? null}
         onSearch={() => void discovery.start()}
         onStop={() => void discovery.stop()}
-        onUse={(url, localUrl, info) => flash.useScreen(url, localUrl, info)}
+        onUse={choose}
       />
-      <ScreenConnect
-        device={device}
-        info={flash.info}
-        connect={flash.connect}
-        disabled={flashBusy(flash.state)}
-        onConnect={flash.connectScreen}
-        onCheck={flash.checkScreen}
-        onForget={flash.forgetScreen}
-      />
-      {device && flash.info ? (
-        <div className="onboarding__actions">
-          <button type="button" className="button" onClick={() => onUse(device.url, flash.info!)}>
-            Use this screen
+      <form className="flash__connect" onSubmit={(event) => void check(event)}>
+        <label htmlFor={inputId}>{FLASH_COPY.connectHeading}</label>
+        <p id={helperId} className="helper">
+          Or enter its name or address, like ESPER-49F5C0 or 192.168.0.16.
+        </p>
+        <div className="flash__connect-row">
+          <input
+            id={inputId}
+            aria-describedby={helperId}
+            aria-label={FLASH_COPY.connectLabel}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder={FLASH_COPY.connectPlaceholder}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            disabled={working}
+          />
+          <button type="submit" className="button button-file" disabled={working || !input.trim()}>
+            {FLASH_COPY.connect}
           </button>
         </div>
-      ) : device ? (
-        <p className="helper">Check it answers (Check again) before going on.</p>
+        {checking ? <p aria-live="polite">{FLASH_COPY.connecting}</p> : null}
+        {problem ? (
+          <p className="board-error" role="alert">
+            {problem}
+          </p>
+        ) : null}
+      </form>
+      {found ? (
+        <>
+          <p className="flash__screen">
+            {FLASH_COPY.sendingTo} <code>{found.url}</code>
+          </p>
+          <div className="onboarding__actions">
+            <button type="button" className="button" onClick={() => onUse(found.url, found.info)}>
+              Use this screen
+            </button>
+          </div>
+        </>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * A screen plugged into this phone: everything goes over USB from the pages, as on the website.
+ * The first USB send installs the player (the kind the screen runs; one with Wi-Fi on for a new
+ * board) and then asks for the Wi-Fi, so later sends can go over Wi-Fi.
+ */
+function UsbStep({ onStart }: { onStart: () => void }) {
+  return (
+    <div className="onboarding__usb">
+      <TestCard label="plugged in" name="USB" />
+      <p>
+        Plug your screen into this phone with a USB cable. Most phones need a USB-C cable to the board, or an OTG adapter for
+        a USB-A one.
+      </p>
+      <p>
+        Then pick something to show and choose <strong>{FLASH_COPY.sendUsb}</strong>. The first time, Android asks whether the
+        app may use the screen. A new screen gets its player that way, and after that it asks for your Wi-Fi, so next time you
+        can send over Wi-Fi.
+      </p>
+      <div className="onboarding__actions">
+        <button type="button" className="button" onClick={onStart}>
+          Start using Kybernetics
+        </button>
+      </div>
     </div>
   )
 }

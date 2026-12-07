@@ -8,20 +8,27 @@ mock screen and no emulator smoke test any more. The screen starts from fresh ev
 for Android, because they run without either; none of that is in the APK.)
 
 Your screen's display may be dark or broken, so don't judge by the glass. Judge by what the app
-shows (the screen's answers, its log, the CRC check, **What the screen reported** under
-link → logs) and by the screen's own log over USB (`scripts\usb-test.cmd -Watch`).
+shows (the screen's answers, its log, the CRC check, **What the screen reported** in **Your
+screen's serial output** on each page) and by the screen's own log over USB
+(`scripts\usb-test.cmd -Watch`).
 
 ## What you need
 
 - **An Android phone.** Android 10 or newer joins the screen's hotspot from inside the app;
   Android 9 and older join it in Wi-Fi settings instead.
-- **A screen running a player from [`firmware/`](firmware/)**: 1.23.0 built with Wi-Fi on. The
-  ESP32-C3 Super Mini needs the build there with its radio capped at 10 dBm; the website's
-  build garbles its signal so badly that phones don't list its hotspot (firmware/README.md).
-- **The app:** `builds/Kybernetics-0.3.0-android.apk` (its SHA-256 is in the `.sha256` next to
+- **A screen.** For set-up over its hotspot it needs a player from [`firmware/`](firmware/):
+  1.23.0 built with Wi-Fi on. The ESP32-C3 Super Mini needs the build there with its radio
+  capped at 10 dBm; the website's build garbles its signal so badly that phones don't list its
+  hotspot (firmware/README.md). Over USB from the phone, any board does: the app installs a
+  player.
+- **For the USB part: a cable from the phone to the screen.** A USB-C phone and the C3 or the
+  30-pin DevKit: a USB-C to USB-C data cable. The 38-pin DevKit (micro-USB) or a USB-A cable: a
+  USB-C OTG adapter. The phone has to support USB host ("OTG"); most do.
+- **The app:** `builds/Kybernetics-0.4.0-android.apk` (its SHA-256 is in the `.sha256` next to
   it), or the same file from the repo's **Releases** page. It must be signed: Android won't
   install an `-unsigned.apk`.
-- **This Windows PC with the screen on USB**, for starting the screen fresh and reading its log.
+- **This Windows PC with the screen on USB**, for starting the screen fresh and reading its log
+  (move the screen's cable to the phone for the USB part).
   A Wi-Fi adapter on the PC is optional: with one, the fresh start also checks the hotspot is
   really on the air.
 - **Your home Wi-Fi on 2.4 GHz.** The screen can't join 5 GHz.
@@ -37,8 +44,8 @@ link → logs) and by the screen's own log over USB (`scripts\usb-test.cmd -Watc
    details → Install anyway** (wording varies by phone).
 4. Or, with **USB debugging** on (Settings → About phone → tap **Build number** 7 times →
    System → Developer options → USB debugging), plug the phone in and run
-   `adb install -r builds\Kybernetics-0.3.0-android.apk`. That cable only puts the app on the
-   phone; the app itself never uses USB.
+   `adb install -r builds\Kybernetics-0.4.0-android.apk`. That cable is for the app; the screen's
+   own cable is another one (part 5).
 
 ## 2. Start from fresh, every time
 
@@ -68,17 +75,18 @@ scripts\usb-test.cmd -Watch
 It doesn't restart the screen, and keeps a copy in `test-results\<time>-log.txt`. Afterwards,
 `scripts\usb-test.cmd -Restore <folder>` puts back what `-Fresh` saved; or run `-Fresh` again.
 
-**The app.** Set-up shows by itself on the app's first start. To go through it again with the
-app already set up: link → setup → **Start set-up**. To start the app from nothing (it also
-forgets your uploads): Android **Settings → Apps → Kybernetics → Storage → Clear storage**.
+**The app.** Set-up shows by itself on the app's first start. To go through it again, start the
+app from nothing (it also forgets your uploads and the screen): Android **Settings → Apps →
+Kybernetics → Storage → Clear storage**.
 
 ## 3. Set-up (the first thing the app shows)
 
 - [ ] On Android 17 and newer, the first start asks about **nearby devices**: **Allow** (see
       "Android 17 and the Nearby devices permission" below).
 - [ ] Only set-up shows: "hello!", "let’s get your screen talking to your phone", **Set up my
-      screen** and **It’s already on my Wi-Fi**. No dock: no other page until set-up is done,
-      whatever link opened the app.
+      screen**, **It’s already on my Wi-Fi** and, on a phone that can use USB devices, **It’s
+      plugged into this phone**. No dock: no other page until set-up is done, whatever link
+      opened the app.
 - [ ] **Set up my screen** → step 1, *power*: the colour bars. The screen shows its test card.
       **It’s showing colour bars**.
 - [ ] Step 2, *its wi-fi*. The app asks for **Nearby devices** (Android 13 and newer) or
@@ -105,15 +113,17 @@ forgets your uploads): Android **Settings → Apps → Kybernetics → Storage �
 - [ ] Can't reach it within 90 seconds: "Can’t reach it yet", with **Try again** and **Find it
       another way**.
 - [ ] **Start using Kybernetics** → the home page and the dock. Close the app and open it again:
-      no set-up this time, and link → screen has your screen.
+      no set-up this time, and every send panel says "Wi-Fi sends go to http://192.168.x.x/".
 - [ ] The other way in: **It’s already on my Wi-Fi** → **Screens on this network** lists it (Bonjour),
       or type its address and **Connect** → **Use this screen** → ready.
-- [ ] The password appears in neither log (link → logs, and the `-Watch` log).
+- [ ] The third way in: **It’s plugged into this phone** → "Send to it over USB" → **Start
+      using Kybernetics** → Pictures, with **Send over USB** (part 5).
+- [ ] The password appears in neither log (the serial output in the app, and the `-Watch` log).
 
 ## 4. The rest of the app, on your screen
 
-The dock has **index**, **show**, **play** and **link**; each section has its own tabs under the
-title (link has **screen**, **setup** and **logs**).
+The dock has **index**, **show**, **play** and **link**, as on the website; each section has its
+own tabs under the title (link has **Boards** and **Proximity**).
 
 **The design (index)**
 
@@ -129,16 +139,18 @@ title (link has **screen**, **setup** and **logs**).
 - [ ] **Crop**: turn, crop, **Apply**.
 - [ ] A big picture (over 2.18 MB) shows the compression choices: **Light / Balanced /
       Strong**, **Show original**.
-- [ ] Set **Brightness** to about 60%, then **Send over Wi-Fi**: "Getting it ready…", a progress
-      bar, then "Done. Your screen is showing it now." The `-Watch` log shows
-      `JPEG, … bytes, CRC 0x… OK` and `drew JPEG …`, with the same CRC as **What the screen
-      reported**.
+- [ ] Set **Brightness** to about 60%, then **Send over Wi-Fi**: "Getting your picture ready…",
+      "Sending over Wi-Fi…" with a moving bar (no percentage, as on the website), then "Done.
+      Your screen is showing it now." The `-Watch` log shows `JPEG, … bytes, CRC 0x… OK` and
+      `drew JPEG …`, with the same CRC as **What the screen reported**.
 - [ ] Send a GIF too (`GIF played … frames`).
 
-**The callout (show → Screens)**
+**Screens (show → Screens)**
 
-- [ ] Only **Callout** is listed (the website's clock needs USB for its time). Type a name and
-      description: the preview follows. Send it.
+- [ ] **Digital clock** and **Callout**, as on the website. Type a callout name and description:
+      the preview follows. Send it.
+- [ ] The clock learns the time over USB only (part 5); sent over Wi-Fi it shows that it needs
+      the time.
 
 **Text (show → Text)**
 
@@ -149,14 +161,12 @@ title (link has **screen**, **setup** and **logs**).
 - [ ] **Shots:** send the counter. The page follows the count from the screen's log.
 - [ ] **Forehead:** pick a deck, send it. **Bottle:** send it.
 
-**Logs (link → logs)**
+**The screen's log (on each page that sends)**
 
-- [ ] **Your screen's log** updates every second; **Everything** / **Wi-Fi lines**; **Stop** /
-      **Start reading**.
+- [ ] **Your screen's serial output** → **Show log over Wi-Fi**: "Reading the log over Wi-Fi from
+      …", its last lines, then each new one; **Wi-Fi lines** / **Everything**; **Stop**.
 - [ ] **What the screen reported**: "Player started", "Picture matches what this app sent", and
       the rest.
-- [ ] **App log**: every request with status, size and time; the hotspot find and join lines.
-- [ ] **Copy**, **Export** ("Saved to Download/Kybernetics/…") and **Share** on both logs.
 
 **When things go wrong**
 
@@ -164,9 +174,44 @@ title (link has **screen**, **setup** and **logs**).
       every 5 seconds. Plug it back in: reading carries on, with a note that the screen restarted.
 - [ ] Away from home: power the screen where your Wi-Fi doesn't reach (or switch the router's
       2.4 GHz off). After about 30 seconds its hotspot comes back (`can't reach the saved Wi-Fi:
-      opening the setup hotspot`), and link → setup → **Start set-up** finds it again.
+      opening the setup hotspot`). Plug it into the phone and send over USB: the app asks for
+      the Wi-Fi again.
 
-## 5. The automatic USB test
+## 5. Over USB, from the phone
+
+A USB send installs the player as well as the picture, so it writes the screen's flash. Plug the
+screen into the phone (see "What you need").
+
+- [ ] Nothing plugged in, **Send over USB**: "Nothing was sent: no screen is plugged into this
+      phone…".
+- [ ] Plugged in, **Send over USB**: Android asks "Allow Kybernetics to access …?" (with
+      **Always open…** unticked) → **OK**. With two serial devices plugged in, the app first asks
+      which one is your screen. Say **Cancel** once: nothing is sent and nothing breaks.
+- [ ] The serial output shows the screen restarting and its start-up log (it reads which player
+      the screen runs), then "Installing on your screen…" with a percentage and esptool's lines
+      (`Chip is ESP32-C3…`), then "Restarting your screen…".
+- [ ] **A screen with the Wi-Fi player** (the one set-up uses): after the restart, "Change
+      pictures over Wi-Fi next time" asks for your Wi-Fi. Enter it, **Connect**: "Joining your
+      Wi-Fi…", then "Done… Next time you can send it over Wi-Fi.", and Wi-Fi sends go to its new
+      address. **Not now** instead: "Done… To change it over Wi-Fi next time, plug it in again and
+      set up Wi-Fi."
+- [ ] **A screen with the website's player** (installed from the website): no Wi-Fi question;
+      "Done… To change it, plug it in again and send over USB." Its log still says `Wi-Fi off in
+      this build`, so it kept its kind.
+- [ ] **A board with nothing on it** (or other firmware): it gets the Wi-Fi player, then the
+      Wi-Fi question.
+- [ ] **Show output over USB** (serial output) without sending: the live log, **Restart screen**
+      restarts it, **Stop** lets go of it.
+- [ ] **Shots** and **Bottle** while plugged in: the live controls change the count / spin the
+      bottle on the screen at once.
+- [ ] **Digital clock** over USB: the screen says `clock: needs the time` and the app answers;
+      the clock shows the phone's time.
+- [ ] Unplug part way through an install: "The screen was unplugged. Plug it back in and try
+      again." Plug it in and send again: it finishes.
+- [ ] **link → Boards / Proximity** need the website's player on two boards (the radio Link). The
+      board plugged in with the Wi-Fi player: "The board plugged in has no Link…".
+
+## 6. The automatic USB test
 
 `scripts\usb-test.cmd` checks the screen's side of set-up with no phone, from fresh each run:
 
@@ -186,18 +231,18 @@ title (link has **screen**, **setup** and **logs**).
 
 Results go to `test-results\<time>-usb\`: `summary.txt` and the screen's whole `serial.log`.
 
-## 6. Android's own log
+## 7. Android's own log
 
 With USB debugging on and the phone plugged in:
 
 ```
-adb logcat | findstr /i "esper_magician EsperAndroid"
+adb logcat | findstr /i "esper_magician EsperAndroid EsperUsb"
 ```
 
 Every request appears as `esper_magician_lib::http: [http] GET http://192.168.x.x/log?since=… -> 200 (…)`,
-with Bonjour (`esper_magician_lib::discovery`), the Wi-Fi and hotspot events (`EsperAndroid`)
-and the App log's lines (`[app]`). Without a cable, link → logs → **Export** or **Share** gives
-you the App log.
+with Bonjour (`esper_magician_lib::discovery`), the Wi-Fi and hotspot events (`EsperAndroid`),
+USB (`EsperUsb`: allowed, open, lost) and the App log's lines (`[app]`). The app has no page for
+its own log any more (the website has none), so this is where it is.
 
 ## Android 17 and the Nearby devices permission
 

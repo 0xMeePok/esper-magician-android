@@ -131,7 +131,7 @@ describe('My uploads section', () => {
     expect(html.match(/upload-skeleton/g)).toHaveLength(3)
     expect(html).not.toContain('No uploads yet.')
     expect(html).toContain('My uploads')
-    expect(html).toContain('Saved on this device only. Clearing your browser data removes them.')
+    expect(html).toContain('Saved on this device only. Clearing the app’s data removes them.')
   })
 
   it('offers the same upload action from the empty library', async () => {

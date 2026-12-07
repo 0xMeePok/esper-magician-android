@@ -10,13 +10,14 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
-import { readKnownDevice } from './flash/deviceStore.ts'
-import { rememberScreen } from './flash/screens.ts'
+import { wifiEnabled } from './features.ts'
+import { adoptScreenFromAddress } from './flash/deviceStore.ts'
+import { installWebSerial } from './native/webSerial.ts'
 
-// A screen remembered by the first version of this app (moved to its new name by
-// moveOldSettings.ts) joins the list of screens sends can go to.
-const known = readKnownDevice()
-if (known) rememberScreen(known)
+// Arriving from the screen's setup page: send to that screen over Wi-Fi from now on.
+if (wifiEnabled()) adoptScreenFromAddress()
+// On Android, the website's USB sends go through the phone's USB (navigator.serial).
+installWebSerial()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

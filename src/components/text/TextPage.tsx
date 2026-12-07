@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { wifiEnabled } from '../../features.ts'
 import type { FlashSource } from '../../flash/deviceAsset.ts'
 import { SCENE_PLAYER_VERSION, SCENE_TYPE } from '../../flash/mediaImage.ts'
-import { useFlash } from '../../flash/useFlash.ts'
+import { busy as flashBusy, useFlash } from '../../flash/useFlash.ts'
 import { formatBytes, mediaBudget } from '../../flashLayout.ts'
 import { SCREEN, SCREEN_ID } from '../../screens.ts'
 import {
@@ -198,7 +199,7 @@ export default function TextPage() {
       await refreshLibrary()
       return record
     } catch {
-      setNotice("Couldn't save the design in this browser. It may be out of space or in private browsing.")
+      setNotice("Couldn't save the design in this app. The phone may be out of space.")
       return null
     } finally {
       setSaving(false)
@@ -425,23 +426,42 @@ export default function TextPage() {
             state={flash.state}
             blocked={empty ? 'Add some text or a picture first.' : null}
             screenUrl={flash.device?.url ?? null}
+            connect={flash.connect}
+            onConnect={flash.connectScreen}
+            onKeepAddress={flash.keepAddress}
+            onForgetScreen={flash.forgetScreen}
+            usbAvailable={flash.usbAvailable}
+            board={flash.board}
+            onChooseBoard={flash.chooseBoard}
             onStartWifi={flash.startWifi}
+            onStartUsb={flash.startUsb}
+            onStartLinked={flash.startLinked}
+            onStartScreenPage={flash.startScreenPage}
             onDismiss={flash.dismiss}
+            onSubmitWifi={(ssid, password) => void flash.submitWifi(ssid, password)}
+            onSkipWifi={flash.skipWifi}
           />
-          <p className="helper text-page__player-note">
-            Text designs need the screen’s player {SCENE_PLAYER_VERSION} or newer, built with Wi-Fi on. The app checks before it sends.
-          </p>
-          {flash.device ? (
+          {/* A USB send installs the newest player, so only Wi-Fi sends can meet an old one. */}
+          {wifiEnabled() ? (
+            <p className="helper text-page__player-note">
+              Text designs need the screen’s player {SCENE_PLAYER_VERSION} or newer. If yours is older, send once over USB to update it.
+            </p>
+          ) : null}
+          {flash.usbAvailable || flash.device ? (
             <SerialPanel
               log={flash.log}
               expected={flash.expected}
-              knownUrl={flash.device.url}
+              monitoring={flash.monitoring}
+              busy={flashBusy(flash.state)}
+              onWatch={flash.watchSerial}
+              onRestart={flash.restartScreen}
+              onStop={flash.stopSerial}
+              knownUrl={flash.device?.url ?? null}
+              onUseScreen={flash.useScreen}
+              usbAvailable={flash.usbAvailable}
               wifiLog={flash.wifiLog}
-              lastHeard={flash.lastHeard}
-              onStart={flash.startWifiLog}
-              onStop={flash.stopWifiLog}
-              onClear={flash.clearLog}
-              onUseScreen={(url, localUrl) => flash.useScreen(url, localUrl)}
+              onWatchWifi={flash.startWifiLog}
+              onStopWifi={flash.stopWifiLog}
             />
           ) : null}
         </div>

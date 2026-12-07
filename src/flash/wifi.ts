@@ -12,10 +12,13 @@ import { readMediaHeader, type MediaKind } from './mediaImage.ts'
  *   GET  /log?since=N     the last 8 KB of log, with X-Log-Start and X-Log-Next
  *
  * The website needed Chrome's Local Network Access or a pop-up of the screen's own page to
- * reach plain http from https. The app doesn't: it isn't a web page.
+ * reach plain http from https. The app doesn't: it isn't a web page. It keeps the website's
+ * names for what the website's send code calls (sendInPage, openScreenWindow, sendOverWifi),
+ * so that code runs here unchanged.
  */
 
-export type WifiProblem = 'unreachable' | 'other-screen' | 'failed'
+/** `blocked` is the website's pop-up being refused; the app has no pop-up, so it never happens. */
+export type WifiProblem = 'blocked' | 'unreachable' | 'other-screen' | 'failed'
 
 export class WifiError extends Error {
   readonly problem: WifiProblem
@@ -166,7 +169,7 @@ export async function findScreen(
   url: string,
   screen: Size,
   timeoutMs = 8000,
-): Promise<{ url: string; localUrl: string | null; info: ScreenInfo }> {
+): Promise<{ url: string; localUrl: string | null; info?: ScreenInfo }> {
   let info: ScreenInfo
   try {
     info = await askInfo(url, timeoutMs)
@@ -232,4 +235,33 @@ export async function sendToScreen(
     const why = error instanceof ScreenRequestError ? error.message : String(error)
     throw new WifiError('failed', `The picture didn't reach your screen (${why}). Check it's still on the Wi-Fi, then try again.`)
   }
+}
+
+/**
+ * The website's in-page send: the same as sendToScreen here, without progress (the website's
+ * fetch can't report it, and its send panel shows a busy bar for this route).
+ */
+export async function sendInPage(device: KnownDevice, image: Uint8Array, screen: Size): Promise<void> {
+  await sendToScreen(device, image, screen)
+}
+
+/**
+ * The website opens a small window of the screen's own page here, for browsers that block the
+ * in-page route. The app has nothing to open: it hands back a stand-in, and sendOverWifi sends
+ * with the app's own requests again, with progress.
+ */
+export function openScreenWindow(): Window {
+  const stand = { closed: false, close: () => void (stand.closed = true) }
+  return stand as unknown as Window
+}
+
+export async function sendOverWifi(
+  _window: Window,
+  device: KnownDevice,
+  image: Uint8Array,
+  screen: Size,
+  onProgress: (fraction: number) => void,
+): Promise<void> {
+  await sendToScreen(device, image, screen, onProgress)
+  onProgress(1)
 }

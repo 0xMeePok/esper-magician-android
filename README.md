@@ -1,29 +1,45 @@
 # Kybernetics for Android
 
-The [Kybernetics](https://kybernetics.vercel.app) website as an Android app, in the same design
-(the paper grid, DM Sans and Instrument Serif, the index / show / play / link dock, light and dark
-mode). It finds your screen on your Wi-Fi, sets up its Wi-Fi, sends pictures, signs and games to
-it, and shows its log. **Everything is over Wi-Fi: there is no USB at all.** Installing or
-updating a screen's player stays on the website, over USB.
+The [Kybernetics](https://kybernetics.vercel.app) website as an Android app: the same pages, the
+same design (the paper grid, DM Sans and Instrument Serif, the index / show / play / link dock,
+light and dark mode) and the same features. Only some wording differs ("this app" and "this
+phone" where the website says "this site" and "Chrome"). **Wi-Fi first, USB as the fallback:**
+every send can go over Wi-Fi to a screen on your Wi-Fi, or over USB to a screen plugged into the
+phone, which also installs its player.
 
-- **Download:** [`builds/Kybernetics-0.2.0-android.apk`](builds/) (arm64-v8a for phones and
-  x86_64 for emulators), also on the [Releases](../../releases) page with its SHA-256. It
-  installs over ESPER Magician 0.1.0 (same package and signing key), keeping your uploads.
+- **Download:** [`builds/`](builds/) (arm64-v8a for phones and x86_64 for emulators), also on
+  the [Releases](../../releases) page with its SHA-256. It installs over ESPER Magician 0.1.0
+  (same package and signing key), keeping your uploads.
 - **Testing, live:** your phone, your real screen and your real Wi-Fi, with the screen started
   fresh every time from Windows over USB: [TESTING.md](TESTING.md). Nothing is mocked.
-- **Set-up comes first.** Until a screen answers on your Wi-Fi, the app shows only its set-up:
-  plug the screen in, join its `ESPER-XXXXXX` hotspot (on Android 10 and newer the app finds
-  it in the phone's own Wi-Fi scan and joins it itself), pick your home Wi-Fi, then the app finds
-  the screen there. link → setup → **Start set-up** goes through it again.
-- The iPhone app is a separate repo, `kybernetics-ios`, with the same page code inside. The Mac
-  app (`esper-magician-macos`) stays at 0.1.0 with the old design.
+- **Set-up comes first.** Until a screen answers on your Wi-Fi, or you say it's plugged into the
+  phone, the app shows only its set-up: plug the screen in, join its `ESPER-XXXXXX` hotspot (on
+  Android 10 and newer the app finds it in the phone's own Wi-Fi scan and joins it itself), pick
+  your home Wi-Fi, then the app finds the screen there. To go through it again, clear the app's
+  storage (Android Settings → Apps → Kybernetics → Storage).
+- The iPhone app is a separate repo, `kybernetics-ios`, with the same page code inside. iPhones
+  can't talk to USB serial devices, so it stays Wi-Fi only. The Mac app (`esper-magician-macos`)
+  stays at 0.1.0 with the old design.
 
-## Your screen's player decides what it can take
+## Two players, and which one a screen gets
 
-The app talks to the player (the screen's firmware) through its Wi-Fi web server. On the
-website, players from **1.6.1 on are built with Wi-Fi off**: the radio is used for the Link
-between boards instead, and the two can't be on together. A player built with Wi-Fi on
-(`CONFIG_ESPER_WIFI=y`) has the Link off.
+A screen's player (its firmware) comes in two kinds, and the radio can do only one of their jobs:
+
+- **The website's player** (1.23.0, `public/firmware/esper-1.9/`): Wi-Fi off, the radio Link
+  between boards on. It takes everything over USB, and its Link runs Boards and Proximity.
+- **The same player with Wi-Fi on** (`firmware/esper-1.9-wifi/`, built here, copied to
+  `public/firmware/esper-1.9-wifi/`): it joins your Wi-Fi, takes sends over Wi-Fi and keeps its
+  log for the app, and opens its `ESPER-XXXXXX` hotspot when it has no Wi-Fi. No Link.
+
+**A USB send puts back the kind the screen already runs.** Before writing, the app restarts the
+screen and reads its start-up log: the website's player says `Wi-Fi off in this build`, one with
+Wi-Fi talks about its Wi-Fi (`no Wi-Fi saved yet`, `joining saved Wi-Fi`). A screen that says
+neither (a new board, other firmware) gets the player with Wi-Fi on. Then, as on the website
+with its Wi-Fi switch on, a Wi-Fi player is asked for your Wi-Fi over USB (Improv) and is sent to
+over Wi-Fi from then on. A website player is told it changes over USB.
+
+Over Wi-Fi the app reads the player's version (`GET /info`) before every send and says so if it's
+too old for what you send:
 
 | What you send | Needs a player built with Wi-Fi, version |
 | --- | --- |
@@ -33,65 +49,43 @@ between boards instead, and the two can't be on together. A player built with Wi
 | Forehead | 1.13.0 or newer, on a board with the gyro |
 | Spin the Bottle | 1.17.0 or newer, on a board with the gyro |
 
-The app reads the player's version (`GET /info`) before every send and, if it's too old, says
-so instead of sending. Your test screen (`esper-49f5c0`) runs **1.4.0**, so today it takes
-pictures, GIFs and the callout. For the rest it needs a newer player built with Wi-Fi on. The
-website doesn't publish one, so [`firmware/`](firmware/) has the website's newest player, 1.23.0,
-built with Wi-Fi on for each board it builds for (the 38-pin and 30-pin DevKits and the ESP32-C3
-Super Mini). Installing one takes USB, from a computer; `firmware/README.md` says how.
-
 ## What it does
 
-The website's pages, over Wi-Fi:
+Every page of the website, as the website has them with its Wi-Fi switch on (`VITE_WIFI=true`,
+in `.env.production`):
 
 - **index:** the home page with the keychain, the slides and the cards.
 - **show → Pictures:** your uploads (kept on the phone), crop and turn, compression with
   MozJPEG (jSquash) for pictures and gifuct-js + gifenc for GIFs.
-- **show → Screens:** the callout (your name, a short description and a QR code).
-- **show → Text:** sign designs, drawn by the screen itself (media kind 3).
-- **play → Shots:** the shot counter (kind 4). The count on the page follows the screen's log.
-- **play → Forehead:** the guessing game, with the website's decks (kind 7).
-- **play → Bottle:** Spin the Bottle, with its decks (kind 8).
-- **Brightness** on every page that sends, as on the website (it travels in the media header).
-- **Send to several screens at once:** the app keeps every screen you've used (up to 8). Tick
-  more than one under **Send to** on any page and it sends to each over Wi-Fi in turn, then says
-  which ones took it.
+- **show → Screens:** the digital clock (the app sets its time over USB when the screen asks)
+  and the callout (your name, a short description and a QR code).
+- **show → Text:** sign designs, drawn by the screen itself.
+- **play → Shots, Forehead, Bottle:** the shot counter and the two games, with the live controls
+  over USB while the screen is plugged in.
+- **link → Boards and Proximity:** boards linked by radio to the one plugged in, sending through
+  it to them, updating their players, and the proximity screens (the website's player only).
+- **Brightness** on every page that sends, and the screen's serial output and what it reported.
 
-And three pages where the website has Boards and Proximity, under **link**:
+Each send panel has **Send over Wi-Fi** (to the screen it found, by name, address or Bonjour) and
+**Send over USB** (the screen plugged into the phone; the first time, Android asks whether the app
+may use it). If Wi-Fi can't reach the screen, the panel says to plug it in and send over USB.
 
-- **link → screen:** find your screen by **Bonjour** (the app lists the screens on your Wi-Fi by
-  itself), by its Wi-Fi name (`ESPER-49F5C0`), its `.local` name (`esper-49f5c0.local`), an IP
-  address, or a `?screen=` link from the screen's setup page. Each is checked with `GET /info`
-  before it's used. The screens you've used are listed here too.
-- **link → setup:** set up a screen's Wi-Fi from its `ESPER-XXXXXX` hotspot: the app asks the
-  screen to scan (`GET /scan`), sends your Wi-Fi name and password (`POST /wifi`) and follows how
-  it goes (`GET /status`), with the screen's reason if it fails.
-- **link → logs:** the screen's own log (`GET /log` every second, with a Wi-Fi-lines view),
-  **What the screen reported** (the checks from its log lines, "What your screen would show"),
-  and the **App log** (every request with status, bytes, time or error; Bonjour; Wi-Fi changes).
-  Copy, Export (to `Download/Kybernetics/`) and Share for both.
+### How it differs from the website, under the pages
 
-### Left out, because they need USB
-
-- **Installing or updating a player**, and the board picker (Web Serial, esptool-js, Improv).
-- **The digital clock** (show → Screens): the screen only learns the time over USB, or from a
-  board linked to it over USB. Sent over Wi-Fi it would wait for the time for ever.
-- **Proximity** and **Boards** (link): they work through the radio Link between boards, which is
-  off in a player built with Wi-Fi, and pairing a C3 with a DevKit is done over USB. A Wi-Fi
-  player refuses a proximity design. Sending to several boards through a hub is replaced by
-  sending to each screen over Wi-Fi.
-- **Live controls over USB:** the website's buttons that change a shot counter or spin the
-  bottle while the board is plugged in. Over Wi-Fi the app sends the game, and the screen's own
-  button and gyro play it.
-
-### How it differs from the website
-
+- **USB:** Android has no Web Serial, so the app gives the page `navigator.serial` itself
+  ([`src/native/webSerial.ts`](src/native/webSerial.ts)), from Android's USB host and
+  [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) (MIT) in
+  [`UsbSerial.kt`](src-tauri/gen/android/app/src/main/java/io/github/espermagician/UsbSerial.kt):
+  the DevKits' CP2102 and CH340, FTDI, and the C3's own USB. The website's USB code (esptool-js,
+  Improv, the Link) runs on it unchanged. A phone needs USB host (most do) and often a USB-C OTG
+  adapter.
 - **Native HTTP:** every request to the screen goes through the app's Rust code
   ([`src-tauri/src/http.rs`](src-tauri/src/http.rs)), not the webview's `fetch`, so there are no
-  https-to-http or CORS blocks, and none of the website's Local Network Access pop-ups.
-- **`.local` names** are looked up with mDNS by the app itself (Android usually can't).
-- The screen log keeps trying every 5 seconds when the screen stops answering, and says when it
-  restarted.
+  https-to-http or CORS blocks, and none of the website's Local Network Access pop-ups. The
+  website's "send through the screen's page" button is **Try Wi-Fi again** here.
+- **`.local` names** are looked up with mDNS by the app itself (Android usually can't), and
+  set-up can find screens by **Bonjour**.
+- The two players and the start-up log check above (`src/flash/playerKind.ts`).
 
 ### Android specifics
 
@@ -100,31 +94,31 @@ All in [`src-tauri/gen/android/app/src/main/`](src-tauri/gen/android/app/src/mai
 - **Wi-Fi without internet.** When the phone joins the screen's hotspot, Android keeps mobile
   data as the way to the internet and would send requests for `192.168.4.1` there. The app
   binds itself to the Wi-Fi network (`bindProcessToNetwork`, in `MainActivity.kt`) whenever
-  Wi-Fi is up, so its requests, Rust's included, go over Wi-Fi. The App log shows it.
+  Wi-Fi is up, so its requests, Rust's included, go over Wi-Fi.
 - **Multicast lock.** Android drops mDNS (Bonjour) packets unless an app holds a
   `MulticastLock`. The app holds one while it is in front.
+- **USB host** (`UsbSerial.kt`): lists the serial devices plugged in, shows a list when there's
+  more than one, asks Android's own "allow access?" question, and reads and writes on threads of
+  its own so the page never waits. `android.hardware.usb.host` is optional in the manifest, so
+  phones without it still install the app and send over Wi-Fi.
 - **Permissions** (`AndroidManifest.xml`): `INTERNET`, `ACCESS_NETWORK_STATE`,
-  `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, and `NEARBY_WIFI_DEVICES` (marked "never
-  for location"; asked for from link → setup, for joining the hotspot from the app later; not
-  used yet), and `ACCESS_LOCAL_NETWORK`.
+  `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `CHANGE_WIFI_STATE`,
+  `CHANGE_NETWORK_STATE`, `NEARBY_WIFI_DEVICES` (marked "never for location"; for finding and
+  joining the screen's hotspot), location before Android 13 for the same, and
+  `ACCESS_LOCAL_NETWORK`. USB needs no permission in the manifest: Android asks per device.
 - **Local network permission (Android 17).** Android 17 silently drops an app's connections to
   local addresses (the screen, its hotspot) unless the app holds `ACCESS_LOCAL_NETWORK`, part
-  of the **Nearby devices** permission. From 0.2.1 the app asks for it at start
-  (`MainActivity.kt`). If it's refused, the App log says so and where to allow it. 0.2.0 doesn't
-  ask, so it can't reach a screen on Android 17.
+  of the **Nearby devices** permission. The app asks for it at start (`MainActivity.kt`).
 - **Plain http** (`res/xml/network_security_config.xml`): allowed, because the screen has no
   https and its address on a home network can be any private address.
-- **`window.EsperAndroid`**: a small bridge from the page to Kotlin for the above, Wi-Fi
-  settings, saving logs to Downloads, the clipboard and sharing.
-
-Joining the screen's hotspot from inside the app isn't built yet: you join it in Android's Wi-Fi
-settings (link → setup has a button for that).
+- **`window.EsperAndroid`** and **`window.EsperUsb`**: small bridges from the page to Kotlin for
+  the above.
 
 ## Install
 
 On a phone: open the APK, allow your browser or file app to **install unknown apps**, and tap
 **Install** (Play Protect may ask you to confirm: **More details → Install anyway**). Or use
-`adb install -r builds/Kybernetics-0.2.0-android.apk`. Android 7.0 (API 24) or newer.
+`adb install -r builds/Kybernetics-<version>-android.apk`. Android 7.0 (API 24) or newer.
 
 **Google's developer verification.** Since 30 September 2026, in Brazil, Indonesia, Singapore
 and Thailand, apps installed from the participating app stores must come from a registered
@@ -139,22 +133,22 @@ The page code (`src/`, `public/`, the build config) comes from the website,
 [`0xMeePok/kybernetics`](https://github.com/0xMeePok/kybernetics) (it was `esper-magician`), at
 commit **`3d72f51`** (4 Dec 2026), copied in (not a git subtree) and then changed:
 
-- **Removed** (USB and Link): `src/flash/usb.ts`, `improv.ts`, `firmware.ts`, `md5.ts`,
-  `src/boards.ts`, `src/link/`, `src/near/`, `src/components/boards/`,
-  `src/components/near/`, `public/firmware/`, and the digital clock from `src/examples.ts`.
-- **Rewritten:** `src/App.tsx`, `src/route.ts` (the link pages), `src/features.ts`,
-  `src/flash/useFlash.ts`, `wifi.ts` (native HTTP, the player check), `copy.ts`, `serialLog.ts`,
-  `src/components/FlashPanel.tsx` and `SerialPanel.tsx`, and the play pages' send and log parts.
-- **New:** `src/native/` (Rust, Android and iOS calls, Bonjour, the app log, the screen's
-  hotspot on Android), `src/flash/setup.ts` (hotspot setup), `src/flash/screens.ts` (screens
-  you've used, Send to), `src/components/app/` (the link pages), `src/components/onboarding/`
-  and `src/onboarding.ts` (set-up first), `src-tauri/`, `firmware/` (the Wi-Fi player builds)
-  and `tools/usb-test/`.
+- **Changed, under the pages:** `src/flash/wifi.ts` (native HTTP and the player check, with
+  the website's function names), `useFlash.ts` (the start-up log check before a USB send, and the
+  firmware it picks), `firmware.ts` (two players), `serialLog.ts` (it also knows the Forehead and
+  Spin the Bottle lines), `features.ts` is the website's, switched on by `.env.production`.
+- **Wording only:** `copy.ts` and a few other strings say "this app" and "this phone".
+- **Added to the website's:** `App.tsx` (set-up first) and `main.tsx` (USB on Android).
+- **New:** `src/native/` (Rust, Android and iOS calls, Bonjour, USB, the app log, the screen's
+  hotspot on Android), `src/flash/setup.ts` (hotspot set-up), `src/flash/playerKind.ts`,
+  `src/components/onboarding/` and `src/onboarding.ts` (set-up first), `src-tauri/`,
+  `firmware/` and `public/firmware/esper-1.9-wifi/` (the Wi-Fi player builds) and
+  `tools/usb-test/`.
 - Everything else (the design, examples, uploads, crop, compression, the media formats, the
   text designs and games) is the website's, unchanged.
 
-The tests are the website's too, changed to match. The ones that compare the TypeScript with the
-firmware's C code are skipped here, because the firmware's source isn't in this repo (only its
+The tests are the website's too, with the app's wording. The ones that compare the TypeScript with
+the firmware's C code are skipped here, because the firmware's source isn't in this repo (only its
 Wi-Fi builds, in `firmware/`).
 
 **To sync later**, see what changed on the website since then:
@@ -227,13 +221,13 @@ Android, since neither is there; none of that is built into the APK.
 ## Project layout
 
 ```
-src/                       the page (React 19 + TypeScript), mostly the website's
-  native/                  Rust, Android and iOS calls: http.ts, discovery.ts, android.ts, hotspot.ts, appLog.ts, files.ts
-  flash/                   the screen: wifi.ts (its routes), setup.ts, screens.ts, useFlash.ts, serialLog.ts
+src/                       the page (React 19 + TypeScript), the website's
+  native/                  Rust, Android and iOS calls: http.ts, discovery.ts, android.ts, webSerial.ts (USB), hotspot.ts, appLog.ts, files.ts
+  flash/                   the screen: wifi.ts (its routes), usb.ts, playerKind.ts, firmware.ts, setup.ts, useFlash.ts
   components/onboarding/   set-up, shown before anything else until a screen answers
-  components/app/          the link pages: screen, setup, logs
+public/firmware/           both players for each board: esper-1.9 (the website's) and esper-1.9-wifi
 src-tauri/                 the Rust side (Tauri 2): http.rs, discovery.rs, files.rs
-  gen/android/             the Android project: MainActivity.kt, AndroidManifest.xml, network config, signing
+  gen/android/             the Android project: MainActivity.kt, UsbSerial.kt, AndroidManifest.xml, network config, signing
 firmware/                  the 1.23.0 player built with Wi-Fi on, per board, and how it's built
 tools/usb-test/            the USB test: usb_test.py, wifi-scan.ps1
 scripts/build-android.sh   build the APK (Mac)

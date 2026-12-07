@@ -4,26 +4,45 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.tsx'
+import { BOARD_STORAGE_KEY } from './boards.ts'
 import { bottleName, newBottle, parseBottle } from './bottle/bottleCore.ts'
 import { BUILT_IN_PROMPTS } from './bottle/decks.ts'
 import { FLASH_COPY } from './flash/copy.ts'
 import { readMediaHeader } from './flash/mediaImage.ts'
-import { setFlashDriver } from './flash/useFlash.ts'
-import { fakeWifiScreen, knowTestScreen } from './testWifiScreen.ts'
+import { browserDriver, setFlashDriver, type FlashDriver } from './flash/useFlash.ts'
 import { MEDIA_HEADER_BYTES } from './flashLayout.ts'
 
+const PORT = { getInfo: () => ({ usbVendorId: 0x1a86 }) } as unknown as SerialPort
+
 let root: Root | null = null
-let screen: ReturnType<typeof fakeWifiScreen>
+let written: Uint8Array | null
+
+function fakeDriver(): FlashDriver {
+  return {
+    ...browserDriver,
+    hasWebSerial: () => true,
+    choosePort: async () => PORT,
+    loadFirmware: async (board) => ({
+      manifest: { name: 'ESPER player', version: '1.18.0', board, mediaOffset: 0x1d0000, builds: [{ chipFamily: 'ESP32', parts: [] }] },
+      chipFamily: 'ESP32',
+      parts: [{ data: new Uint8Array(4), address: 0x10000 }],
+    }),
+    writeOverUsb: async (_port, firmware, onProgress) => {
+      written = firmware.parts.at(-1)!.data
+      onProgress(1)
+    },
+  }
+}
 
 beforeEach(() => {
   document.body.innerHTML = ''
   globalThis.indexedDB = new IDBFactory()
   localStorage.clear()
-  knowTestScreen()
+  localStorage.setItem(BOARD_STORAGE_KEY, 'devkit-30')
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.history.replaceState(null, '', '/bottle')
-  screen = fakeWifiScreen()
-  setFlashDriver(screen.driver)
+  written = null
+  setFlashDriver(fakeDriver())
 })
 
 afterEach(() => {
@@ -127,9 +146,9 @@ describe('Bottle page', () => {
     expect(JSON.parse(localStorage.getItem('kybernetics:bottle')!)).toMatchObject({ off: ['dare-adult', 'dare-family'] })
     expect(document.body.textContent).toContain('with 80 truths and 2 dares.')
 
-    await click(button(FLASH_COPY.sendWifi), 200)
-    expect(readMediaHeader(screen.last()!)?.kind).toBe('bottle')
-    const deck = parseBottle(screen.last()!.subarray(MEDIA_HEADER_BYTES))!
+    await click(button(FLASH_COPY.sendUsb), 200)
+    expect(readMediaHeader(written!)?.kind).toBe('bottle')
+    const deck = parseBottle(written!.subarray(MEDIA_HEADER_BYTES))!
     expect([deck.truths, deck.dares]).toEqual([80, 2])
     const at = deck.dareAt[1]!
     expect(String.fromCharCode(...deck.data.subarray(at + 1, at + 1 + deck.data[at]!))).toBe("BE THE CAFE'S DJ")
@@ -147,8 +166,8 @@ describe('Bottle page', () => {
     await fill(fields[2]!, 'Zoë Q')
     expect(JSON.parse(localStorage.getItem('kybernetics:bottle')!)).toMatchObject({ slices: 4, names: ['Sam', '', 'Zoë Q'] })
 
-    await click(button(FLASH_COPY.sendWifi), 200)
-    const deck = parseBottle(screen.last()!.subarray(MEDIA_HEADER_BYTES))!
+    await click(button(FLASH_COPY.sendUsb), 200)
+    const deck = parseBottle(written!.subarray(MEDIA_HEADER_BYTES))!
     expect(deck.slices).toBe(4)
     const b = newBottle(deck, 1)
     expect([0, 1, 2, 3].map((k) => bottleName(b, k))).toEqual(['SAM', '2', 'ZOE Q', '4'])
@@ -156,15 +175,15 @@ describe('Bottle page', () => {
 
   it('sends the brightness set on the page, and keeps it for next time', async () => {
     await mount()
-    await click(button(FLASH_COPY.sendWifi), 200)
-    expect(screen.last()![0x18]).toBe(100)
+    await click(button(FLASH_COPY.sendUsb), 200)
+    expect(written![0x18]).toBe(100)
     const field = document.querySelector<HTMLInputElement>('.brightness-panel input[type="number"]')!
     expect(field.value).toBe('100')
     await fill(field, '40')
     expect(localStorage.getItem('kybernetics:brightness:bottle')).toBe('40')
     expect(document.querySelector<HTMLCanvasElement>('canvas.bottle-preview__canvas')!.style.filter).toBe('brightness(0.4)')
-    await click(button(FLASH_COPY.sendWifi), 200)
-    expect(screen.last()![0x18]).toBe(40)
+    await click(button(FLASH_COPY.sendUsb), 200)
+    expect(written![0x18]).toBe(40)
   })
 
   it('says to lift it towards you for a truth and away for a dare', async () => {
