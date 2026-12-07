@@ -19,7 +19,8 @@
 #      shots, forehead and bottle must each be refused as "too old" and the rest must arrive.
 #
 # Everything lands in test-results\<time>-<phone>\: the autotest lines, the whole logcat, a
-# screenshot after each run, the mocks' logs and summary.txt. If Android reports the app (or the
+# screenshot after each run, the mocks' logs, every send whole (media\, for scripts\usb-test.cmd)
+# and summary.txt. If Android reports the app (or the
 # phone's System UI) "not responding" or crashing during a run, it says so as a warning. The
 # emulator stays open afterwards; the mocks are stopped. Exit code 0 when both runs came out as
 # they should.
@@ -137,7 +138,9 @@ $python = Get-Command python, python3, py -ErrorAction SilentlyContinue |
 if (-not $python) { throw 'Python 3 not found. Install it (WINDOWS.md, part 2) and make sure python is on PATH.' }
 
 $mocks = @(
-    @{ Name = 'wifi'; Port = $Port; Args = @() },
+    # The Wi-Fi mock keeps every send whole in media\, which scripts\usb-test.cmd writes to a real
+    # screen over USB.
+    @{ Name = 'wifi'; Port = $Port; Args = @('--save-media', (Join-Path $results 'media')) },
     @{ Name = 'setup'; Port = 8081; Args = @('--mode', 'hotspot', '--code', '5e7a90') },
     @{ Name = 'old-player'; Port = 8082; Args = @('--player', '1.4.0', '--code', 'c0ffee') }
 )

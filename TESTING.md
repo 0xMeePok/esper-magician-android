@@ -282,7 +282,8 @@ Your test screen is `esper-49f5c0` (`ESPER-49F5C0`), at `192.168.0.16` on your h
 player **1.4.0**: it takes pictures, GIFs and the callout. Text designs and games need a newer
 player built with Wi-Fi on (README, "Your screen's player decides what it can take"):
 [`firmware/`](firmware/) has 1.23.0 built that way for each board, installed over USB from a
-computer. None of those has run on a board yet, so the first install is also their first test.
+computer. The ESP32-C3 Super Mini one runs on a real C3 (the USB test below); the two DevKit
+ones haven't run on a board yet, so their first install is also their first test.
 
 **From the emulator, on your Wi-Fi**
 
@@ -312,6 +313,58 @@ From a real phone it is the same, except the phone joins **ESPER-49F5C0** itself
 Wi-Fi settings**, join it, and if Android asks whether to stay on a network without internet,
 choose to stay. The app sends its requests over that Wi-Fi even though it has no internet (the
 App log says "requests go over Wi-Fi … even if it has no internet").
+
+**From a fresh screen, every time: `scripts\usb-test.cmd` (Windows, screen on USB)**
+
+For a computer with no Wi-Fi of its own. Plug the screen in by USB (it needs a player from
+[`firmware/`](firmware/)) and run `scripts\emulator-test.cmd` once first: it keeps every send
+the app makes in `test-results\<run>\media\`. Then each run of `scripts\usb-test.cmd`:
+
+1. backs up the screen's settings and picture, **wipes them**, restarts it and checks it acts
+   like a new screen: "no Wi-Fi saved yet", its hotspot `ESPER-XXXXXX` on, the test card showing,
+   and "ready for Wi-Fi details" over Improv;
+2. gives it Wi-Fi details over USB. The hotspot page's Join and the USB set-up run the same
+   joining code in the player, so this tests what the app's hotspot set-up makes the screen do.
+   Without `-Wifi` it uses a network that doesn't exist: the join must fail cleanly with the
+   hotspot staying on, and after a restart the screen must try the saved network, give up and
+   reopen the hotspot (what happens away from home). With `-Wifi "Your WiFi"` it asks for the
+   password, joins for real, and checks this computer reaches the screen through your router;
+3. sends it everything the app sent (7 sends: 2 pictures, a GIF, a text design, the shot
+   counter, Forehead, Spin the Bottle): over Wi-Fi exactly as the app does with `-Wifi`, else
+   written over USB. The screen's log must report the same kind, size and CRC-32 and draw it;
+4. tries the live USB controls: gyro, shot counter (count, drink, turn), Spin the Bottle;
+5. puts the settings and picture back (`-Keep` leaves the screen as the test left it).
+
+Results go to `test-results\<time>-usb\`: `summary.txt` and the screen's whole `serial.log`.
+What it can't do without Wi-Fi on this computer: open the hotspot's own web page. The app's side
+of that (Check set-up mode, Find networks, Join) is tested against the mock screen in part 3,
+and on a phone by hand below.
+
+**From a fresh screen, by hand (phone + USB)**
+
+1. `scripts\usb-test.cmd -Fresh` backs up the screen, wipes its settings and picture and
+   restarts it. The screen shows the test card; the script prints the hotspot's name and the
+   folder of the backup.
+2. In a second window, `scripts\usb-test.cmd -Watch` shows the screen's log live (it doesn't
+   restart the screen). Leave it running.
+3. On the phone: in the app, go to link → setup. Tap **Open Wi-Fi settings**, join
+   **ESPER-XXXXXX** (no password) and choose to stay on it when Android says it has no internet.
+   Back in the app: **Check set-up mode**, **Find networks**, pick your home Wi-Fi, type its
+   password, **Join**. The log shows `joining "…"`, then `on Wi-Fi at http://192.168.x.x/` and
+   `joined "…" from the setup page; hotspot off in 90 s`.
+4. Put the phone back on your home Wi-Fi (Android usually does this itself once the hotspot
+   goes) and tap **Check the screen**. The screen should be listed under **Screens on this
+   network**.
+5. Send a picture, a GIF, a text design and each game. For each, the log shows
+   `<kind>, <size> bytes, CRC 0x… OK` and a "drew …" line, and the app's **What the screen
+   reported** shows the same CRC.
+6. This computer can see it too, through the router, even on a cable: open
+   `http://192.168.x.x/info` (the address from step 3) in a browser.
+7. Away from home: unplug the screen and power it somewhere your Wi-Fi doesn't reach (or switch
+   the router's 2.4 GHz Wi-Fi off). After about 30 seconds the hotspot comes back
+   (`can't reach the saved Wi-Fi: opening the setup hotspot`).
+8. `scripts\usb-test.cmd -Restore <folder from step 1>` puts the screen back as it was. Or
+   run `-Fresh` again to repeat from scratch.
 
 ## 5. On a real Android phone
 
