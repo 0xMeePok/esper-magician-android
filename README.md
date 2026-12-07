@@ -9,8 +9,12 @@ updating a screen's player stays on the website, over USB.
 - **Download:** [`builds/Kybernetics-0.2.0-android.apk`](builds/) (arm64-v8a for phones and
   x86_64 for emulators), also on the [Releases](../../releases) page with its SHA-256. It
   installs over ESPER Magician 0.1.0 (same package and signing key), keeping your uploads.
-- **Testing step by step** in the Android Emulator on your Mac, with a mock screen:
-  [TESTING.md](TESTING.md).
+- **Testing, live:** your phone, your real screen and your real Wi-Fi, with the screen started
+  fresh every time from Windows over USB: [TESTING.md](TESTING.md). Nothing is mocked.
+- **Set-up comes first.** Until a screen answers on your Wi-Fi, the app shows only its set-up:
+  plug the screen in, join its `ESPER-XXXXXX` hotspot (on Android 10 and newer the app finds
+  it in the phone's own Wi-Fi scan and joins it itself), pick your home Wi-Fi, then the app finds
+  the screen there. link → setup → **Start set-up** goes through it again.
 - The iPhone app is a separate repo, `kybernetics-ios`, with the same page code inside. The Mac
   app (`esper-magician-macos`) stays at 0.1.0 with the old design.
 
@@ -141,14 +145,17 @@ commit **`3d72f51`** (4 Dec 2026), copied in (not a git subtree) and then change
 - **Rewritten:** `src/App.tsx`, `src/route.ts` (the link pages), `src/features.ts`,
   `src/flash/useFlash.ts`, `wifi.ts` (native HTTP, the player check), `copy.ts`, `serialLog.ts`,
   `src/components/FlashPanel.tsx` and `SerialPanel.tsx`, and the play pages' send and log parts.
-- **New:** `src/native/` (Rust, Android and iOS calls, Bonjour, the app log, the smoke test),
-  `src/flash/setup.ts` (hotspot setup), `src/flash/screens.ts` (screens you've used, Send to),
-  `src/components/app/` (the link pages), `src-tauri/` and `tools/mock-screen/`.
+- **New:** `src/native/` (Rust, Android and iOS calls, Bonjour, the app log, the screen's
+  hotspot on Android), `src/flash/setup.ts` (hotspot setup), `src/flash/screens.ts` (screens
+  you've used, Send to), `src/components/app/` (the link pages), `src/components/onboarding/`
+  and `src/onboarding.ts` (set-up first), `src-tauri/`, `firmware/` (the Wi-Fi player builds)
+  and `tools/usb-test/`.
 - Everything else (the design, examples, uploads, crop, compression, the media formats, the
   text designs and games) is the website's, unchanged.
 
 The tests are the website's too, changed to match. The ones that compare the TypeScript with the
-firmware's C code are skipped here, because the firmware isn't in this repo.
+firmware's C code are skipped here, because the firmware's source isn't in this repo (only its
+Wi-Fi builds, in `firmware/`).
 
 **To sync later**, see what changed on the website since then:
 
@@ -200,33 +207,35 @@ mkdir -p ~/.esper-magician && keytool -genkeypair -keystore ~/.esper-magician/an
 The APK in `builds/` is signed with the certificate whose SHA-256 fingerprint is
 `D3:31:0D:60:F6:4F:F2:48:53:84:88:6F:A5:B4:86:C3:D7:B3:99:75:7C:A9:D6:6C:AD:7F:7A:65:36:90:F0:74`.
 
-## The mock screen and the smoke test
+## Testing with the real screen
 
-[`tools/mock-screen/mock_screen.py`](tools/mock-screen/mock_screen.py) stands in for a screen
-(Python 3, nothing else): `/info`, `/media` with the firmware's header and CRC-32 checks and every
-media kind with the player version it needs, `/log` with the firmware's lines, `/scan`, `/wifi`,
-`/status`. It plays player 1.23.0 built with Wi-Fi; `--player 1.4.0` plays your screen's. In the
-emulator your Mac is `10.0.2.2`.
+There is no mock screen: every test of the app is on a real phone with a real screen
+([TESTING.md](TESTING.md)). With the screen on USB to a Windows PC,
+[`scripts\usb-test.cmd`](scripts/usb-test.ps1) starts it fresh each time:
 
-The app can press its own buttons for a quick check of a build (it does nothing unless asked):
+- `-Fresh` backs up the screen's settings and picture, wipes them, restarts it as if new, and
+  checks with the PC's own Wi-Fi (when it has an adapter) that its `ESPER-XXXXXX` hotspot is on
+  the air, with its signal. Then go through set-up on the phone. `-Restore <folder>` puts the
+  backup back; `-Watch` shows the screen's log live.
+- With no switch it runs the screen's side of set-up by itself: fresh start, hotspot on the air,
+  Wi-Fi details over USB (with `-Wifi "Your WiFi"` it asks for the password and joins for real),
+  then puts everything back.
 
-```bash
-adb shell am start -S -n io.github.espermagician/.MainActivity --es autotest '{"screen":"10.0.2.2","send":["callout","upload","gif","text","shots","forehead","bottle"]}'
-```
-
-Results are `autotest: …` lines in the App log and `adb logcat`. See
-[`src/native/autotest.ts`](src/native/autotest.ts) and TESTING.md.
+`npm test` runs the unit tests on the computer. They use stand-ins for the screen and for
+Android, since neither is there; none of that is built into the APK.
 
 ## Project layout
 
 ```
 src/                       the page (React 19 + TypeScript), mostly the website's
-  native/                  Rust, Android and iOS calls: http.ts, discovery.ts, android.ts, appLog.ts, files.ts, autotest.ts
+  native/                  Rust, Android and iOS calls: http.ts, discovery.ts, android.ts, hotspot.ts, appLog.ts, files.ts
   flash/                   the screen: wifi.ts (its routes), setup.ts, screens.ts, useFlash.ts, serialLog.ts
+  components/onboarding/   set-up, shown before anything else until a screen answers
   components/app/          the link pages: screen, setup, logs
 src-tauri/                 the Rust side (Tauri 2): http.rs, discovery.rs, files.rs
   gen/android/             the Android project: MainActivity.kt, AndroidManifest.xml, network config, signing
-tools/mock-screen/         the mock screen
+firmware/                  the 1.23.0 player built with Wi-Fi on, per board, and how it's built
+tools/usb-test/            the USB test: usb_test.py, wifi-scan.ps1
 scripts/build-android.sh   build the APK (Mac)
 scripts/build-android.cmd  build the APK (Windows; runs build-android.ps1, see WINDOWS.md)
 scripts/dev-shell.cmd      a Windows PowerShell with Node, Rust, Java, adb and the emulator on PATH

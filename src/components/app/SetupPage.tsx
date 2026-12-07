@@ -4,6 +4,7 @@ import SetupPanel from '../SetupPanel.tsx'
 import { useSetup } from '../../flash/setup.ts'
 import { useFlash } from '../../flash/useFlash.ts'
 import { mediaBudget } from '../../flashLayout.ts'
+import { resetOnboarding } from '../../onboarding.ts'
 import { navigate } from '../../route.ts'
 import { SCREEN, SCREEN_ID } from '../../screens.ts'
 import './app-pages.css'
@@ -21,6 +22,18 @@ export default function SetupPage() {
       <Header page="setup" />
       <main className="page-main">
         <div className="app-stack">
+          <section className="panel" aria-label="Set up from the start">
+            <h2>Set up from the start</h2>
+            <p className="helper">
+              New screen, or one you’ve wiped? Go through set-up again, step by step: its hotspot, your Wi-Fi, then finding it. The rest
+              of the app comes back once it’s done.
+            </p>
+            <div className="app-actions">
+              <button type="button" className="button button-small" onClick={() => resetOnboarding()}>
+                Start set-up
+              </button>
+            </div>
+          </section>
           <SetupPanel
             setup={setup}
             onCheckScreen={() => {

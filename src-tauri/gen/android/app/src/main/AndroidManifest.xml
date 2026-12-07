@@ -6,10 +6,16 @@
     <!-- Wi-Fi state, and the multicast lock that lets mDNS (Bonjour) answers in. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <!-- Android 13+: nearby Wi-Fi, for joining the screen's hotspot from the app later. Not used for location. -->
+    <!-- Finding the screen's ESPER-XXXXXX hotspot in the Wi-Fi scan, and joining it from the app
+         during set-up (MainActivity.kt findHotspots / joinHotspot). Android 13+ asks for nearby
+         Wi-Fi devices, not used for location; before 13, scan results need location instead. -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <!-- Android 17+: apps that target it must hold this to reach anything on the local network
          (the screen at 192.168.x.x, its hotspot at 192.168.4.1). Without it Android silently
          drops the app's connections there. Asked for when the app starts (MainActivity.kt). -->

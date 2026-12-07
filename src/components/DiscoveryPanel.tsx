@@ -1,5 +1,4 @@
 import type { FoundScreen, DiscoveryStatus } from '../native/discovery.ts'
-import { ON_ANDROID } from '../native/android.ts'
 import type { ScreenInfo } from '../flash/wifi.ts'
 
 type Props = {
@@ -72,7 +71,6 @@ export default function DiscoveryPanel({ status, problem, screens, ignored, know
       {status !== 'unavailable' && !screens.length ? (
         <p className="helper">
           Nothing found? Some networks and emulators block Bonjour: type the screen’s address below instead.
-          {ON_ANDROID ? ' In the Android emulator, the mock screen on your Mac is 10.0.2.2.' : ''}
         </p>
       ) : null}
       <div className="app-actions">

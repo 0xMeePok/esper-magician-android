@@ -85,7 +85,10 @@ foreach ($board in $Boards) {
     $layout = Join-Path $build 'sdkconfig.layout'
     $csv = ConvertTo-Slash (Join-Path $here 'partitions.wifi.csv')
     [IO.File]::WriteAllText($layout, "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=`"$csv`"`n")
-    $defaults = @("$fw\sdkconfig.defaults", "$fw\sdkconfig.board.$board", "$here\sdkconfig.wifi", $layout)
+    $defaults = @("$fw\sdkconfig.defaults", "$fw\sdkconfig.board.$board", "$here\sdkconfig.wifi")
+    # A board's own Wi-Fi settings, if it has any (sdkconfig.wifi.c3-mini: its radio's power).
+    if (Test-Path "$here\sdkconfig.wifi.$board") { $defaults += "$here\sdkconfig.wifi.$board" }
+    $defaults += $layout
 
     Write-Host "`n== $board ($target)" -ForegroundColor Cyan
     & idf.py -C $fw -B $build -D "IDF_TARGET=$target" -D "SDKCONFIG=$(ConvertTo-Slash $sdkconfig)" `
@@ -95,6 +98,11 @@ foreach ($board in $Boards) {
     $config = Get-Content $sdkconfig
     if ($config -notcontains 'CONFIG_ESPER_WIFI=y') { throw "${board}: Wi-Fi isn't on in $sdkconfig." }
     if ($config -contains 'CONFIG_ESPER_LINK=y') { throw "${board}: the Link is still on in $sdkconfig." }
+    if (Test-Path "$here\sdkconfig.wifi.$board") {
+        foreach ($line in Get-Content "$here\sdkconfig.wifi.$board" | Where-Object { $_ -match '^CONFIG_' }) {
+            if ($config -notcontains $line) { throw "${board}: $line didn't take in $sdkconfig." }
+        }
+    }
 
     $boardOut = Join-Path $out $board
     & python (Join-Path $fw 'tools\web_firmware.py') $build $boardOut $board

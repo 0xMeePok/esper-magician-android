@@ -1,0 +1,9 @@
+# Overlay for the ESP32-C3 Super Mini's player with Wi-Fi, after sdkconfig.wifi.
+#
+# The Super Mini's little antenna garbles the signal when the radio sends at full power (20 dBm),
+# so nothing hears it: with the website's Wi-Fi build its setup hotspot ESPER-XXXXXX didn't show
+# up on a phone, or on a PC a metre away. The website's firmware says so itself (board.h,
+# BOARD_RADIO_MAX_TX_QDBM: "8.5 dBm is the usual cure"), but only turns the power down for the
+# Link (link.c), which the Wi-Fi build leaves out. This caps it for Wi-Fi too, at the lowest
+# setting ESP-IDF allows here, with no change to the website's source.
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10

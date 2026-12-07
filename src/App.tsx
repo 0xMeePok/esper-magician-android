@@ -8,11 +8,12 @@ import GuessPage from './components/guess/GuessPage.tsx'
 import ShotsPage from './components/shots/ShotsPage.tsx'
 import TextPage from './components/text/TextPage.tsx'
 import HomePage from './components/home/HomePage.tsx'
+import OnboardingPage from './components/onboarding/OnboardingPage.tsx'
 import { callAndroid, onAndroidEvent } from './native/android.ts'
 import { addAppLog } from './native/appLog.ts'
-import { runAutotest } from './native/autotest.ts'
 import { ON_ANDROID } from './native/platform.ts'
 import { platformInfo } from './native/tauri.ts'
+import { useNeedsOnboarding } from './onboarding.ts'
 import { usePage } from './route.ts'
 
 const OS_NAME: Record<string, string> = { macos: 'macOS', android: 'Android', ios: 'iOS', browser: 'a browser (dev)' }
@@ -23,7 +24,6 @@ function useAppStart() {
     void platformInfo().then((info) => {
       addAppLog('app', `Kybernetics ${info.appVersion} on ${OS_NAME[info.os] ?? info.os} ${info.arch}${info.logDir ? `; native log in ${info.logDir}` : ''}`)
     })
-    void runAutotest()
     if (!ON_ANDROID) return
     const stop = onAndroidEvent((event) => addAppLog('wifi', event.text, event.level ?? 'info'))
     const lock = callAndroid((bridge) => bridge.multicastLock(true))
@@ -42,7 +42,10 @@ function useAppStart() {
 
 export default function App() {
   const page = usePage()
+  const needsOnboarding = useNeedsOnboarding()
   useAppStart()
+  // Set-up comes first: no other page until a screen answers on the Wi-Fi.
+  if (needsOnboarding) return <OnboardingPage />
   // A page of its own each: what is picked on one doesn't carry over to the other.
   if (page === 'home') return <HomePage />
   if (page === 'screens') return <PicturesPage key="screens" page="screens" />

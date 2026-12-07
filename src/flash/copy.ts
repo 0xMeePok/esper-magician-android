@@ -10,7 +10,7 @@ export const FLASH_COPY = {
   findScreen: 'Find your screen',
   connectHeading: 'Your screen on Wi-Fi',
   connectHelper:
-    'Its name or address, like ESPER-49F5C0 (its setup Wi-Fi name), esper-49f5c0.local, 192.168.0.16, or a link with ?screen=. The mock screen on a computer may need its port, like 192.168.0.10:8081.',
+    'Its name or address, like ESPER-49F5C0 (its setup Wi-Fi name), esper-49f5c0.local, 192.168.0.16, or a link with ?screen=.',
   connectLabel: 'Screen name or address',
   connectPlaceholder: 'ESPER-49F5C0',
   connect: 'Connect',

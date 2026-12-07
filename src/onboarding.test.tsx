@@ -1,0 +1,156 @@
+// @vitest-environment happy-dom
+import { IDBFactory } from 'fake-indexeddb'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { readKnownDevice } from './flash/deviceStore.ts'
+import { reloadScreens } from './flash/screens.ts'
+import { setSetupDriver } from './flash/setup.ts'
+import { setFlashDriver } from './flash/useFlash.ts'
+import { clearAppLog, formatAppLog } from './native/appLog.ts'
+import { ONBOARDED_KEY, ONBOARDING_PROGRESS_KEY, readOnboarded, resetOnboarding, setOnboardingRequired } from './onboarding.ts'
+import { button, calls, click, fakeFlash, fakeSetup, mount, resetCalls, settle, submit, type, unmount, waitFor } from './onboardingTestKit.tsx'
+
+/**
+ * Set-up comes before the rest of the app. Here without the Android bridge (as in a browser or on
+ * iOS): the person joins the screen's hotspot in Wi-Fi settings themselves.
+ */
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+  globalThis.indexedDB = new IDBFactory()
+  localStorage.clear()
+  reloadScreens()
+  clearAppLog()
+  resetCalls()
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  setOnboardingRequired(true)
+})
+
+afterEach(() => {
+  unmount()
+  window.history.replaceState(null, '', '/pictures')
+  setFlashDriver()
+  setSetupDriver()
+  setOnboardingRequired(false)
+})
+
+const text = () => document.body.textContent ?? ''
+
+describe('set-up before anything else', () => {
+  it('shows only set-up until it is done, whatever page was asked for', async () => {
+    await mount('/shots')
+    expect(text()).toContain('let’s get your screen talking to your phone')
+    expect(document.querySelector('nav.dock')).toBeNull()
+    expect(document.querySelector('[aria-label="Shot counter"]')).toBeNull()
+    expect(button('Set up my screen')).toBeTruthy()
+    expect(button('It’s already on my Wi-Fi')).toBeTruthy()
+  })
+
+  it('goes from a fresh screen to it answering on the home Wi-Fi, then opens the app', async () => {
+    setSetupDriver(fakeSetup([{ state: 'joining', ssid: 'HomeWiFi' }, { state: 'joined', ssid: 'HomeWiFi', url: 'http://192.168.0.31/' }]))
+    // The first round of GET /info (its address, then its .local name) misses, as while the phone switches back.
+    setFlashDriver(fakeFlash(2))
+    await mount('/')
+
+    await click(button('Set up my screen'))
+    expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('power')
+    expect(text()).toContain('colour bars')
+    await click(button('It’s showing colour bars'))
+
+    // No Android bridge: join it in Wi-Fi settings, then say so.
+    expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('its wi-fi')
+    expect(text()).toContain('join ESPER-…')
+    await click(button('I’m on its Wi-Fi'))
+    await settle()
+    expect(calls.status?.[0]).toEqual(['http://192.168.4.1/'])
+    expect(calls.scan).toEqual([['http://192.168.4.1/']])
+
+    // The screen's own list of networks.
+    expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('your wi-fi')
+    expect(text()).toContain('ESPER-118AC0 is listening')
+    expect(text()).toContain('HomeWiFi')
+    await click(document.querySelector('input[name="onboarding-network"][value="HomeWiFi"]'))
+    await type(document.querySelector('.onboarding__network input[type="password"]'), 'hunter22')
+    await submit(document.querySelector('.onboarding__network'))
+    expect(calls.join).toEqual([['http://192.168.4.1/', 'HomeWiFi', 'hunter22']])
+
+    // Joined: find it on the home Wi-Fi.
+    await waitFor(() => text().includes('Your screen is on HomeWiFi at http://192.168.0.31/'))
+    expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('find it')
+    await waitFor(() => text().includes('Your screen is ready'))
+    expect(calls.findScreen).toEqual([['http://192.168.0.31/'], ['http://esper-118ac0.local/'], ['http://192.168.0.31/']])
+    expect(text()).toContain('Your screen is ready')
+    expect(text()).toContain('esper-118ac0')
+    expect(readKnownDevice()).toMatchObject({ url: 'http://192.168.0.31/', localUrl: 'http://esper-118ac0.local/' })
+
+    await click(button('Start using Kybernetics'))
+    expect(readOnboarded()).toMatchObject({ screen: 'http://192.168.0.31/' })
+    expect(localStorage.getItem(ONBOARDING_PROGRESS_KEY)).toBeNull()
+    expect(window.location.pathname).toBe('/')
+    expect(document.querySelector('nav.dock')).toBeTruthy()
+    // The password went to the screen only.
+    expect(formatAppLog()).not.toContain('hunter22')
+    expect(JSON.stringify({ ...localStorage })).not.toContain('hunter22')
+  }, 15000)
+
+  it('says why the screen couldn’t join, and lets you try again', async () => {
+    setSetupDriver(fakeSetup([{ state: 'failed', ssid: 'HomeWiFi', problem: 'wrong password' }]))
+    await mount('/')
+    await click(button('Set up my screen'))
+    await click(button('It’s showing colour bars'))
+    await click(button('I’m on its Wi-Fi'))
+    await settle()
+    await click(document.querySelector('input[name="onboarding-network"][value="HomeWiFi"]'))
+    await type(document.querySelector('.onboarding__network input[type="password"]'), 'wrong')
+    await submit(document.querySelector('.onboarding__network'))
+    await settle(1300)
+    expect(document.querySelector('.onboarding__network [role="alert"]')?.textContent).toMatch(/The password for HomeWiFi was wrong/)
+    expect(text()).toContain('Its hotspot is still on')
+    expect(button('Join HomeWiFi')).toBeTruthy()
+  }, 8000)
+
+  it('says when the phone isn’t on the screen’s hotspot', async () => {
+    setSetupDriver({
+      ...fakeSetup([]),
+      setupStatus: async () => {
+        throw new Error('timed out')
+      },
+    })
+    await mount('/')
+    await click(button('Set up my screen'))
+    await click(button('It’s showing colour bars'))
+    await click(button('I’m on its Wi-Fi'))
+    await settle()
+    expect(text()).toContain('The screen didn’t answer at 192.168.4.1 (timed out). Is this phone on its ESPER Wi-Fi?')
+  })
+
+  it('takes a screen that is already on the Wi-Fi, by its address', async () => {
+    setFlashDriver(fakeFlash())
+    await mount('/')
+    await click(button('It’s already on my Wi-Fi'))
+    const input = document.querySelector('.onboarding__existing input') as HTMLInputElement
+    await type(input, '192.168.0.31')
+    await submit(input.closest('form'))
+    await settle()
+    await click(button('Use this screen'))
+    expect(text()).toContain('Your screen is ready')
+    await click(button('Start using Kybernetics'))
+    expect(readOnboarded()?.screen).toBe('http://192.168.0.31/')
+  })
+
+  it('picks up where it was after leaving the app, and starts again from link → setup', async () => {
+    localStorage.setItem(ONBOARDING_PROGRESS_KEY, JSON.stringify({ step: 'network', hotspot: 'ESPER-118AC0' }))
+    await mount('/')
+    // Back on the step that asks the screen again.
+    expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('its wi-fi')
+    unmount()
+
+    localStorage.setItem(ONBOARDED_KEY, JSON.stringify({ at: 1, screen: 'http://192.168.0.31/' }))
+    resetCalls()
+    await mount('/setup')
+    expect(document.querySelector('nav.dock')).toBeTruthy()
+    await click(button('Start set-up'))
+    expect(readOnboarded()).toBeNull()
+    expect(text()).toContain('let’s get your screen talking to your phone')
+    resetOnboarding()
+  })
+})

@@ -1,21 +1,24 @@
 <#
-Tests a real ESPER screen plugged into this computer by USB, starting from a fresh screen each run:
-no Wi-Fi needed on this computer.
+Tests a real ESPER screen plugged into this computer by USB, starting from a fresh screen each run.
+Nothing is made up: the real screen, its real hotspot and your real Wi-Fi.
 
-    scripts\usb-test.cmd                     fresh screen, set-up with a made-up Wi-Fi, sends over USB
-    scripts\usb-test.cmd -Wifi "Home WiFi"   fresh screen, joins your Wi-Fi, sends over Wi-Fi
+    scripts\usb-test.cmd -Wifi "Home WiFi"   fresh screen, its hotspot on the air, joins your Wi-Fi,
+                                             reached from this computer (GET /info)
+    scripts\usb-test.cmd                     the same with a network that isn't there: checks it
+                                             fails cleanly and reopens its hotspot (away from home)
     scripts\usb-test.cmd -Keep               leave the screen as the test left it, don't restore
-    (also -Port COM3, -MediaDir test-results\<run>\media)
+    (also -Port COM3)
 
-For testing by hand:
-    scripts\usb-test.cmd -Fresh              back up, wipe and restart the screen as if new
+For trying the app's set-up on your phone:
+    scripts\usb-test.cmd -Fresh              back up, wipe and restart the screen as if new, then
+                                             check its ESPER-XXXXXX hotspot is on the air
     scripts\usb-test.cmd -Watch              show the screen's log live (doesn't restart it)
     scripts\usb-test.cmd -Restore <folder>   put back what -Fresh (or a test run) backed up
 
 Each run wipes the screen's saved settings (its Wi-Fi) and picture, checks it starts like a new
-screen (setup hotspot ESPER-XXXXXX, test card), gives it Wi-Fi details over USB, sends it every
-picture and game the app sent in the last scripts\emulator-test.cmd run, tries the live USB
-controls, then puts its settings and picture back (unless -Keep). With -Wifi it asks for the
+screen (setup hotspot ESPER-XXXXXX, test card), scans with this computer's Wi-Fi to check the
+hotspot is really on the air (skipped without a Wi-Fi adapter), gives it Wi-Fi details over USB,
+asks its gyro, then puts its settings and picture back (unless -Keep). With -Wifi it asks for the
 password here; it goes to the screen over USB and is not saved in any file or log.
 Results: test-results\<time>-usb\ (summary.txt, serial.log). See tools\usb-test\usb_test.py.
 
@@ -24,7 +27,6 @@ one, else the first python on PATH that has them (python -m pip install esptool)
 #>
 param(
     [string]$Port,
-    [string]$MediaDir,
     [string]$Wifi,
     [switch]$Keep,
     [switch]$Fresh,
@@ -60,7 +62,6 @@ if (-not $python) {
 
 $arguments = @((Join-Path $repo 'tools\usb-test\usb_test.py'))
 if ($Port) { $arguments += '--port', $Port }
-if ($MediaDir) { $arguments += '--media-dir', $MediaDir }
 if ($Keep) { $arguments += '--keep' }
 if ($Fresh) { $arguments += '--fresh' }
 if ($Watch) { $arguments += '--watch' }

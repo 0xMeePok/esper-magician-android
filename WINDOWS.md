@@ -8,7 +8,7 @@ done on 6 December 2026.
 
 | App | Repo | State |
 | --- | --- | --- |
-| Android | this one | **0.2.0** released (Releases page, and `builds/`), SHA-256 `da79b8e3…2b25`. Tested on the Mac in an Android 16 emulator; **it can't reach any screen on Android 17** (below). **0.2.1** fixes that: it builds on Windows with `scripts\build-android.cmd` and passed the autotest in an Android 17 emulator here, but it isn't released yet: that needs the signing key on this PC (part 1). |
+| Android | this one | **0.2.0** released (Releases page, and `builds/`), SHA-256 `da79b8e3…2b25`. Tested on the Mac in an Android 16 emulator; **it can't reach any screen on Android 17** (below). **0.2.1** fixes that. **0.3.0** (7 Dec) drops the mock screen and the emulator autotest, shows set-up before anything else, and finds and joins the screen's hotspot from inside the app; it builds here and passes the unit tests, and the screen's side was tested live on the C3 over USB, but it hasn't been on a phone yet. Neither is released: that needs the signing key on this PC (part 1). |
 | iPhone | [`kybernetics-ios`](https://github.com/0xMeePok/kybernetics-ios) | All code and the Xcode project are done. **Never built yet**: Xcode only runs on a Mac, so it builds and runs in the iPhone Simulator on GitHub's Macs (Actions; its TESTING.md parts 6 and 7). The repo is public, so those runs are free, but on 6 Dec GitHub wouldn't start them: the account was locked over a billing issue (part 5). |
 | macOS | [`esper-magician-macos`](https://github.com/0xMeePok/esper-magician-macos) | Not continued: the iPhone app is wanted instead. The half-done port stays on its branch `kybernetics-port`. |
 
@@ -20,8 +20,9 @@ times out while the internet still works. 0.2.0 doesn't ask for it. 0.2.1 declar
 
 Still open:
 
-- The real screen (`esper-49f5c0`, player 1.4.0, last seen at `192.168.0.16`) wasn't reachable
-  on 5 Dec, so the 0.2.0 apps haven't been tried against it.
+- The test screen on this PC is an ESP32-C3 Super Mini on `COM3` (`ESPER-118AC0`), running the
+  Wi-Fi player from `firmware/`. The older screen (`esper-49f5c0`, player 1.4.0) wasn't
+  reachable on 5 Dec.
 - Not decided yet: renaming this repo to `kybernetics-android`, and a player built with Wi-Fi on
   (a branch and pull request in the website repo; its `main` deploys to Vercel on every push).
 
@@ -85,7 +86,8 @@ drive; this PC keeps it all in `E:\dev`.
      `msys2-base-x86_64-*.sfx.exe` unpacked anywhere), run
      `pacman -S mingw-w64-x86_64-binutils` in its shell, and set `MINGW_BIN` to its
      `mingw64\bin` folder. The build script adds it to `PATH`.
-6. **Python 3**, for the mock screen.
+6. **Python 3** with esptool 5 and pyserial, for `scripts\usb-test.cmd`. ESP-IDF's own Python
+   (`E:\dev\.espressif`) has both, and the script uses it.
 7. **Developer Mode** on (**Settings → System → For developers → Developer Mode**). The Tauri
    build links the Rust library into the Android project with a symbolic link, and Windows only
    lets a normal user make one in Developer Mode. Without it the build stops with "Creation
@@ -171,125 +173,59 @@ first. Options: `-SkipTests`, and
 The `.cmd` runs the PowerShell script with `-ExecutionPolicy Bypass`, because this PC only runs
 signed scripts by default.
 
-For everything else (`npm test`, `adb`, `emulator`, the mock screen), open
+For everything else (`npm test`, `adb`, `emulator`), open
 `scripts\dev-shell.cmd`: a PowerShell window in the repo folder with all the tools on `PATH`.
 
 ## 4. Test
 
-### In the emulator, in one command
+Live, with nothing mocked: a real Android phone, the real screen and your real Wi-Fi.
+[TESTING.md](TESTING.md) is the whole checklist. On this PC:
 
-Google's Android emulator (part of the SDK, the same one Android Studio runs) is the test phone.
-Two scripts set it up and test the app in it, both run from the repo folder:
+1. Plug the screen into USB (the ESP32-C3 Super Mini shows up as `COM3`). It needs a player from
+   [`firmware/`](firmware/); on the C3 the one there has its radio capped, or phones can't see
+   its hotspot (firmware/README.md).
+2. Start it fresh, as a new screen:
 
-```powershell
-scripts\setup-emulator.cmd
-```
+   ```powershell
+   scripts\usb-test.cmd -Fresh
+   ```
 
-installs the emulator and the Android 16 system image if they're missing, makes the phone
-`Kybernetics_API_36`, and sets it up to run well: the PC's graphics card, the PC's keyboard for
-typing, and 2.5 GB of memory. The emulator takes about 1 GB more for itself, so this phone stays
-under 4 GB of the PC's 16 GB: it peaked at 3.3 GB over a whole test run here.
+   It backs up its settings and picture, wipes them, restarts it, then scans with this PC's own
+   Wi-Fi adapter until the `ESPER-XXXXXX` hotspot shows up, and prints its signal ("its hotspot
+   is on the air: ESPER-118AC0 at -64 dBm on channel 1"). The PC only scans: it never joins the
+   hotspot, because that Wi-Fi is this PC's only way onto the internet.
+3. In a second window, the screen's log, live:
 
-`scripts\setup-emulator.cmd -Api 37` makes `Kybernetics_API_37`, an Android 17 phone, the only
-one with the Nearby devices permission (TESTING.md, "Android 17 and the Nearby devices
-permission"). It can't be kept under 4 GB: the emulator (37.3) gives an Android 17 phone at least
-4 GB whatever the settings say, so it takes about 5 GB of the PC's memory while it runs. Use it
-(`-Avd Kybernetics_API_37` below) to check that permission, with other big apps closed. Run
-either again any time; it only changes what isn't so yet (`-Recreate` wipes and remakes the
-phone).
+   ```powershell
+   scripts\usb-test.cmd -Watch
+   ```
 
-```powershell
-scripts\emulator-test.cmd
-```
+4. On the phone, install the APK from `builds\` and go through set-up (TESTING.md parts 1 to 3),
+   then the rest of the app (part 4).
+5. Again from fresh: `-Fresh` again on the screen, and link → setup → **Start set-up** in the
+   app. `scripts\usb-test.cmd -Restore <folder>` puts back what `-Fresh` saved.
 
-does the rest:
+`scripts\usb-test.cmd -Wifi "penstamp"` runs the screen's side of set-up by itself, from fresh:
+hotspot on the air, then it asks you for the Wi-Fi password, the screen joins over USB (Improv,
+the same joining code the hotspot page runs), and this PC reaches it through the router
+(`GET /info`). It puts the screen back as it was afterwards (`-Keep` doesn't). TESTING.md part 5.
 
-1. takes the newest APK in `builds\` (or `-Apk <file>`), and signs a copy with the debug key if
-   it's unsigned;
-2. starts the three mock screens below, on `127.0.0.1` only;
-3. starts the emulator unless one is running (the Android 16 phone; `-Avd Kybernetics_API_37`
-   for the Android 17 one, `-Headless` for no window), waits for Android to start and then calm
-   down (a just-started emulator is busy for minutes, and apps can stall then);
-4. installs the APK with every permission granted;
-5. runs the autotest twice: the full run against the 1.23.0 mock (all seven kinds of screen,
-   brightness, the Wi-Fi set-up with a wrong and then the right password, the log export) must
-   end with 0 problems; against the 1.4.0 mock, text, shots, forehead and bottle must each be
-   refused as "too old" and the rest must arrive.
+It needs a Python with esptool 5 and pyserial: ESP-IDF's (`E:\dev\.espressif`) has both, and the
+script finds it.
 
-It prints every autotest line and "Both runs came out as they should." (exit code 0), and saves
-the autotest lines, the whole logcat, a screenshot after each run, the mocks' logs and
-`summary.txt` in `test-results\<time>-<phone>\` (git ignores it). If Android reports the app or
-the phone's System UI "not responding" during a run, it says so as a warning. The emulator stays
-open afterwards; `-StopEmulator` closes it, `-KeepMocks` leaves the mocks running for trying
-things by hand.
+### The emulator
 
-What it doesn't cover: the Nearby devices **dialog** itself (granted at install), Bonjour (the
-mocks run with `--no-mdns`), and anything judged by eye. TESTING.md's checklist covers those by
-hand.
+`scripts\setup-emulator.cmd` still makes an emulator phone (`Kybernetics_API_36`, or
+`-Api 37` for Android 17), and `emulator -avd Kybernetics_API_36` in `scripts\dev-shell.cmd`
+starts it. It's only good for looking at the app: it has no Wi-Fi radio of its own, so it can't
+find or join a screen's hotspot, and set-up can't be done in it. It can reach a screen that's
+already on your Wi-Fi through the PC (**It’s already on my Wi-Fi**, then type the screen's
+address). On an Intel or AMD PC it is an x86_64 phone, which the APK includes. An unsigned APK
+needs a copy signed with the debug key first (part 3).
 
-### By hand
-
-[TESTING.md](TESTING.md) still applies, with these differences on Windows:
-
-- Run `python` instead of `python3`, from the repo folder, with `\` in paths.
-- The emulator reaches the PC at `10.0.2.2`, as it reached the Mac, and that leads to the PC's
-  own `127.0.0.1`. So for emulator tests the mocks can listen on `127.0.0.1` only, which keeps
-  Windows Firewall out of it, and tell the app they are at `10.0.2.2`. This is how they ran here:
-
-  ```powershell
-  python tools\mock-screen\mock_screen.py --bind 127.0.0.1 --advertise-ip 10.0.2.2 --no-mdns
-  ```
-
-  ```powershell
-  python tools\mock-screen\mock_screen.py --mode hotspot --port 8081 --code 5e7a90 --bind 127.0.0.1 --advertise-ip 10.0.2.2 --no-mdns
-  ```
-
-  ```powershell
-  python tools\mock-screen\mock_screen.py --player 1.4.0 --port 8082 --code c0ffee --bind 127.0.0.1 --advertise-ip 10.0.2.2 --no-mdns
-  ```
-
-  Without `--bind 127.0.0.1` (to reach a mock from a real phone, say), allow Python on
-  **private** networks when Windows Firewall asks.
-- With `--no-mdns` nothing is found by Bonjour, so leave `"discovery"` out of the autotest and
-  skip the Bonjour items of the checklist. (Bonjour from the mock needs `pip install zeroconf`,
-  and the emulator may still not see it through the PC.)
-- If something else already uses port 80 on the PC, start the mock with `--port 8080` and use
-  `10.0.2.2:8080` in the app.
-- Start the emulator phone (made by `scripts\setup-emulator.cmd`) from Android Studio's Device
-  Manager, or in `scripts\dev-shell.cmd`:
-
-  ```powershell
-  emulator -avd Kybernetics_API_36
-  ```
-
-  (`Kybernetics_API_37` for the Android 17 one.) On an Intel or AMD PC both are x86_64 phones,
-  which the APK includes. On Android 17, allow **Nearby devices** when the app first starts
-  (TESTING.md, "Android 17 and the Nearby devices permission"), or grant it before the autotest:
-
-  ```powershell
-  adb shell pm grant io.github.espermagician android.permission.ACCESS_LOCAL_NETWORK
-  ```
-
-- Windows PowerShell mangles the autotest's JSON on its way to `adb shell`. Put `--%` (stop
-  parsing) after `shell` and write the JSON in single quotes with `\"` for each quote. This is
-  the full run that passed here (Android 17 emulator, all three mocks as above):
-
-  ```powershell
-  adb shell --% am start -S -n io.github.espermagician/.MainActivity --es autotest '{\"screen\":\"10.0.2.2\",\"send\":[\"callout\",\"upload\",\"gif\",\"text\",\"shots\",\"forehead\",\"bottle\"],\"brightness\":60,\"setup\":\"10.0.2.2:8081\",\"exportLogs\":true}'
-  ```
-
-  Then, after about a minute:
-
-  ```powershell
-  adb logcat -d | Select-String autotest:
-  ```
-
-  It ends with `autotest: finished with 0 problems`. With `\"screen\":\"10.0.2.2:8082\"` (and
-  no `setup`), it ends with 4 problems: text, shots, forehead and bottle are "too old" for a
-  1.4.0 player, which is the right answer.
-- For screenshots of the emulator use `adb shell screencap -p /sdcard/s.png` then
-  `adb pull /sdcard/s.png`: `adb exec-out screencap -p > s.png` comes out damaged in Windows
-  PowerShell.
+For screenshots of a phone or the emulator use `adb shell screencap -p /sdcard/s.png` then
+`adb pull /sdcard/s.png`: `adb exec-out screencap -p > s.png` comes out damaged in Windows
+PowerShell.
 
 ## 5. The iPhone app
 
@@ -302,8 +238,8 @@ hand from its Actions tab:
 - **Build iOS** (`build-ios.yml`): the unsigned iPhone app (`.ipa`), which Sideloadly on this PC
   signs with a free Apple ID and puts on your iPhone (its TESTING.md part 6).
 - **Test iOS in the Simulator** (`test-ios-simulator.yml`): builds the Simulator app and runs
-  the same autotest as `emulator-test.cmd` above, in an iPhone Simulator, against the mocks
-  (its TESTING.md part 7).
+  that repo's autotest in an iPhone Simulator, against its mock screens (its TESTING.md part 7;
+  the iPhone app hasn't had this repo's no-mocks change yet).
 
 `kybernetics-ios` is public (since 6 December), so both run free, Macs included; a run is
 roughly 15 to 30 minutes. (A private repo would pay 10 of the account's monthly Actions minutes

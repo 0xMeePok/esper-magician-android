@@ -33,9 +33,7 @@ firmware/managed_components/
 builds/*-unsigned.apk
 builds/*-unsigned.apk.sha256
 
-# The mock screen's saved pictures
-tools/mock-screen/received/
 __pycache__/
 
-# scripts\emulator-test.cmd's results: logs, screenshots and debug-signed copies of test APKs
+# scripts\usb-test.cmd's results: the screen's logs and the backups of its settings and picture
 test-results/

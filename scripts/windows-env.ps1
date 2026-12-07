@@ -1,7 +1,7 @@
 # Sets up this PowerShell session for building and testing on Windows: Node 22 or newer, rustup's
 # cargo, a JDK 17 or newer, the Android SDK, NDK, adb and the emulator. Nothing is installed or
 # saved; it only changes this session's environment. Used by build-android.ps1,
-# setup-emulator.ps1 and emulator-test.ps1.
+# setup-emulator.ps1.
 #
 # Dot-source it from the repo folder (Windows may block scripts; the first line allows them for
 # this window only):
@@ -19,7 +19,7 @@
 #   NDK       NDK_HOME, then the newest folder in <SDK>\ndk
 #
 # -AndroidOnly sets up only Java, the SDK, adb and the emulator (no Node, Rust or NDK), which is
-# all setup-emulator.ps1 and emulator-test.ps1 need.
+# all setup-emulator.ps1 needs.
 param(
     [switch]$AndroidOnly
 )

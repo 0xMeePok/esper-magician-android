@@ -42,6 +42,11 @@ export function setFlashDriver(next?: FlashDriver) {
   activeDriver = next ?? nativeDriver
 }
 
+/** The driver in use, for code outside the hook (set-up's "find it on your Wi-Fi"). */
+export function flashDriver(): FlashDriver {
+  return activeDriver
+}
+
 /** Finding the screen on the Wi-Fi from its name or address. */
 export type ConnectState =
   | { status: 'idle' }

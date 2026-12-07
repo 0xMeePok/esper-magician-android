@@ -1,0 +1,393 @@
+/*
+ * Set-up, before the rest of the app: the website's tokens and classes (index.css), as on the home
+ * page. Paper, ink lines, DM Mono labels, hard shadows, no rounded corners, acid for "now".
+ */
+
+.onboarding__meta {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-secondary);
+}
+
+.onboarding__main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 24px var(--space-page-narrow) 48px;
+}
+
+/* Welcome: the hello on the left, a new screen in the middle, what happens on the right. */
+.onboarding__hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  padding-block: 16px;
+  max-width: 1100px;
+}
+
+.onboarding__lead,
+.onboarding__tail {
+  flex: 1 1 260px;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.onboarding__hello {
+  font-family: var(--font-mono);
+  font-size: 17px;
+}
+
+.onboarding__hero h1 {
+  font-size: clamp(32px, 4vw, 44px);
+  line-height: 1.04;
+  letter-spacing: -1.6px;
+  font-weight: 500;
+}
+
+.onboarding__serif {
+  font-family: var(--font-serif);
+  font-size: clamp(32px, 4vw, 44px);
+  line-height: 1;
+}
+
+.onboarding__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.onboarding__actions .button:not(.button-small) {
+  box-shadow: var(--shadow-small);
+}
+
+.onboarding__actions .button:not(.button-small):active {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+
+.onboarding .button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* A screen fresh out of the box: its test card's colour bars, in a bezel, in corner brackets. */
+.onboarding__screen {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px;
+  background:
+    linear-gradient(var(--ink), var(--ink)) top left / 14px var(--line) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top left / var(--line) 14px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top right / 14px var(--line) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top right / var(--line) 14px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom left / 14px var(--line) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom left / var(--line) 14px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom right / 14px var(--line) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom right / var(--line) 14px no-repeat;
+}
+
+.onboarding__bezel {
+  width: 116px;
+  height: 196px;
+  padding: 10px;
+  background: var(--color-bezel);
+  box-shadow: var(--shadow);
+}
+
+.onboarding__bars {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(
+    to right,
+    #ffffff 0 14.28%,
+    #ffff00 14.28% 28.57%,
+    #00ffff 28.57% 42.85%,
+    #00ff00 42.85% 57.14%,
+    #ff00ff 57.14% 71.42%,
+    #ff0000 71.42% 85.71%,
+    #0000ff 85.71%
+  );
+  image-rendering: pixelated;
+}
+
+.onboarding__screen figcaption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  text-transform: lowercase;
+  color: var(--color-secondary);
+}
+
+.onboarding__screen figcaption span:last-child {
+  color: var(--color-ink);
+  text-transform: none;
+}
+
+/* The four steps, as a row of numbered boxes. */
+.onboarding__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  max-width: 720px;
+  border: var(--line) solid var(--color-line);
+  background: var(--color-surface);
+}
+
+.onboarding__steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  text-transform: lowercase;
+  color: var(--color-secondary);
+  min-width: 0;
+}
+
+.onboarding__steps li + li {
+  border-left: var(--line) solid var(--color-line);
+}
+
+.onboarding__steps li[data-state='now'] {
+  background: var(--color-selected);
+  color: var(--color-on-selected);
+}
+
+.onboarding__steps li[data-state='done'] {
+  color: var(--color-ink);
+}
+
+.onboarding__step-number {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--line) solid currentColor;
+}
+
+.onboarding__steps li[data-state='done'] .onboarding__step-number {
+  background: var(--color-ink);
+  color: var(--color-page);
+  border-color: var(--color-ink);
+}
+
+.onboarding__step-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onboarding__steps-alt {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-transform: lowercase;
+  color: var(--color-secondary);
+}
+
+.onboarding__card {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow);
+}
+
+.onboarding__card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding__back {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.onboarding__power {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+}
+
+.onboarding__copy {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onboarding__hotspot,
+.onboarding__network,
+.onboarding__back-step,
+.onboarding__existing,
+.onboarding__done {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* "Looking for…": a square that blinks like the screen's cursor. */
+.onboarding__radar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+.onboarding__pulse {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  background: var(--acid);
+  border: var(--line) solid var(--color-ink);
+  animation: onboarding-blink 1s steps(2, start) infinite;
+}
+
+@keyframes onboarding-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding__pulse {
+    animation: none;
+  }
+}
+
+.onboarding__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onboarding__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: var(--line) solid var(--color-line);
+  background: var(--color-page);
+}
+
+.onboarding__item > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.onboarding__item strong {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.onboarding__signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-secondary);
+}
+
+.onboarding__bars-icon {
+  flex: none;
+  color: var(--color-ink);
+}
+
+.onboarding__note {
+  border: var(--line) dashed var(--color-line);
+  background: var(--color-page);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.onboarding__note ul,
+.onboarding__manual {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.onboarding__networks .setup__network {
+  justify-content: flex-start;
+}
+
+.onboarding__network-name {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.onboarding__network > label:not(.setup__reveal):not(.setup__network) {
+  display: grid;
+  gap: 4px;
+  font-weight: 500;
+}
+
+.onboarding__network input:not([type='radio']):not([type='checkbox']) {
+  font: inherit;
+  padding: 8px 10px;
+  border: var(--line) solid var(--color-line);
+  background: var(--color-page);
+  color: var(--color-ink);
+  min-width: 0;
+  border-radius: 0;
+}
+
+.onboarding__done .onboarding__serif {
+  font-size: clamp(36px, 5vw, 52px);
+}
+
+.onboarding__existing .panel {
+  box-shadow: none;
+}
+
+@media (max-width: 420px) {
+  .onboarding__steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .onboarding__step-label {
+    display: none;
+  }
+
+  .onboarding__steps li[data-state='now'] .onboarding__step-label {
+    display: inline;
+  }
+
+  .onboarding__steps li[data-state='now'] {
+    grid-column: span 1;
+  }
+}

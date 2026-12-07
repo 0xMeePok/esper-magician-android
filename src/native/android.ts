@@ -12,11 +12,15 @@ type Bridge = {
   openWifiSettings(): string
   /** Asks for the "Nearby Wi-Fi devices" permission (Android 13 and newer). */
   requestNearbyWifi(): string
+  /** The screens' ESPER-… hotspots in the phone's Wi-Fi scan: { hotspots: [{ ssid, rssi, mhz }] } or a problem. */
+  findHotspots(): string
+  /** Joins a screen's hotspot from the app (Android 10+); the outcome comes as a "hotspot" event. */
+  joinHotspot(ssid: string): string
+  /** Lets go of the hotspot; the phone goes back to its usual Wi-Fi. */
+  leaveHotspot(): string
   saveToDownloads(name: string, text: string): string
   copyText(text: string): string
   shareText(title: string, text: string): string
-  /** The smoke-test plan passed as the "autotest" intent extra, if any (src/native/autotest.ts). */
-  autotest(): string
 }
 
 declare global {
@@ -44,8 +48,12 @@ export function callAndroid(call: (bridge: Bridge) => string): AndroidResult | n
   }
 }
 
-/** Network events from Android (Wi-Fi up/down, binding), as `esper-android` window events. */
-export type AndroidEvent = { type: string; text: string; level?: 'info' | 'warn' | 'error' }
+/**
+ * Network events from Android (Wi-Fi up/down, binding, the screen's hotspot), as `esper-android`
+ * window events. `state` is set on hotspot events: asking, joined, failed, lost, left,
+ * scan-allowed, scan-refused.
+ */
+export type AndroidEvent = { type: string; text: string; level?: 'info' | 'warn' | 'error'; state?: string }
 
 export function onAndroidEvent(handler: (event: AndroidEvent) => void): () => void {
   const listener = (event: Event) => handler((event as CustomEvent<AndroidEvent>).detail)

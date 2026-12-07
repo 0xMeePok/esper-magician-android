@@ -17,7 +17,7 @@
 # Android Studio's Device Manager too, and `emulator -avd <name>` starts it.
 #
 # The emulator itself (graphics, the emulated hardware) takes about 1 GB of the PC's memory on
-# top of the phone's. Measured here over a whole emulator-test run: Android 16 with 2.5 GB peaked
+# top of the phone's. Measured here over a whole test run: Android 16 with 2.5 GB peaked
 # at 3.3 GB, with 3 GB at 4.2 GB; Android 17 (4 GB) at 5 GB.
 #
 # -Api        36 or 37 (default 36)
@@ -144,5 +144,5 @@ if (Test-Path $snapshotHw) {
 }
 
 Write-Host "`n$Name is ready ($avdDir)." -ForegroundColor Green
-Write-Host 'Start it with:   scripts\emulator-test.cmd   (starts it, installs the APK and runs the autotest)'
-Write-Host "or by hand:      emulator -avd $Name   (in scripts\dev-shell.cmd), or Android Studio's Device Manager"
+Write-Host 'It can show the app, but not set it up: it has no Wi-Fi radio of its own to find a screen''s hotspot (WINDOWS.md part 4).'
+Write-Host "Start it with:   emulator -avd $Name   (in scripts\dev-shell.cmd), or Android Studio's Device Manager"

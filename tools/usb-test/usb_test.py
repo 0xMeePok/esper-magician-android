@@ -1,43 +1,42 @@
-"""Tests a real ESPER screen plugged into this computer by USB, from a fresh start every run.
+r"""Tests a real ESPER screen plugged into this computer by USB, from a fresh start every run.
 
-    python tools/usb-test/usb_test.py [--port COM3] [--media-dir DIR] [--wifi NAME] [--keep]
+    python tools/usb-test/usb_test.py [--port COM3] [--wifi NAME] [--keep]
 
-Run it through scripts\\usb-test.cmd, which finds a Python with esptool 5 and pyserial (both come
+Run it through scripts\usb-test.cmd, which finds a Python with esptool 5 and pyserial (both come
 with ESP-IDF; or: python -m pip install esptool) and asks for the Wi-Fi password itself.
 
+Nothing here stands in for anything: it is the real screen, its real hotspot and your real Wi-Fi.
 Every run treats the screen as if it had just come out of the box:
 
  1. FRESH: backs up the screen's settings (NVS: its saved Wi-Fi) and picture area, wipes both,
     restarts it and checks it does what a new screen does: "no Wi-Fi saved yet", opens its setup
     hotspot ESPER-XXXXXX, shows the test card, and says over Improv it's ready for Wi-Fi details.
- 2. SET-UP: gives it Wi-Fi details over USB (Improv Serial, as the website does). The hotspot's
-    page (POST /wifi) and Improv both call the same join() in the player, so this runs the same
-    joining code as the app's hotspot set-up; only the hotspot's web page itself needs a computer
-    or phone with Wi-Fi.
+ 2. ON THE AIR: asks this computer's Wi-Fi adapter for fresh scans (wifi-scan.ps1) until the
+    hotspot shows up, and reports its signal: what a phone looking for it sees. Skipped when this
+    computer has no Wi-Fi adapter.
+ 3. SET-UP: gives it Wi-Fi details over USB (Improv Serial, as the website does). The hotspot's
+    page (POST /wifi, what the app sends) and Improv both call the same join() in the player.
       - with --wifi NAME (password in ESPER_WIFI_PASSWORD; usb-test.cmd asks for it): joins your
         real Wi-Fi, checks the screen reports its address, then reaches it from this computer
-        (GET /info) through your router, wired or not;
-      - without: joins a network that doesn't exist, checks it fails cleanly and keeps the hotspot
-        on, then restarts it with those details saved and checks it gives up and reopens the
-        hotspot (what happens away from home). Then wipes the settings again.
- 3. SENDS: each send the app made in the last scripts\\emulator-test.cmd run (media\\): over Wi-Fi
-    (POST /media, exactly as the app does) when step 2 joined, else written over USB into the
-    picture area and the screen restarted. Either way the screen's log must report the kind, size
-    and CRC-32 that were sent and draw it, with no crash or restart.
- 4. LIVE CONTROLS over USB: the gyro, the shot counter (report, count, drink, turn) and Spin the
-    Bottle (spin, truth).
+        (GET /info) through your router;
+      - without: gives it a network that isn't there, checks it fails cleanly and keeps the
+        hotspot on, then restarts it with those details saved and checks it gives up and reopens
+        the hotspot (what happens away from home). Then wipes the settings again.
+ 4. THE GYRO over USB (imu?).
  5. Puts the settings and picture back as they were before the run (unless --keep, which leaves
     the screen as the test left it: on your Wi-Fi if it joined, else fresh).
 
-Everything lands in test-results/<time>-usb/: the screen's whole serial log, the backups and
-summary.txt. Exit code 0 when every check passed.
+For trying the app's set-up on a phone: --fresh backs up, wipes and restarts the screen, then
+checks its hotspot is on the air; --restore DIR puts that backup back; --watch prints its log.
+
+Everything lands in test-results/<time>-usb/ (or -fresh/): the screen's whole serial log, the
+backups and summary.txt. Exit code 0 when every check passed.
 """
 
 import argparse
 import json
 import os
 import re
-import struct
 import subprocess
 import sys
 import time
@@ -49,22 +48,16 @@ import serial
 from serial.tools import list_ports
 
 REPO = Path(__file__).resolve().parents[2]
-NVS_AT, NVS_SIZE = 0x9000, 0x5000  # firmware/partitions.*.csv: the same on every layout
+NVS_AT, NVS_SIZE = 0x9000, 0x5000  # firmware/partitions.wifi.csv (the same on the website's layouts)
 MEDIA_AT, MEDIA_SIZE = 0x1D0000, 0x230000
-KINDS = {1: "JPEG", 2: "GIF", 3: "Text design", 4: "Shot counter", 5: "Clock", 6: "Proximity",
-         7: "Forehead", 8: "Spin the Bottle"}
-# What the player logs once it has drawn (or set up) each kind; some come before the CRC line.
-DRAWN = {1: r"drew JPEG \d+x\d+", 2: r"GIF played \d+ frames", 3: r"drew design \d+x\d+",
-         4: r"drew shot counter", 5: r"drew clock|needs the time", 7: r"Forehead: \d+ decks",
-         8: r"Spin the Bottle: \d+ truths"}
 CRASH = re.compile(r"Guru Meditation|abort\(\) was called|Backtrace:|Brownout|stack overflow", re.I)
-BOOT = re.compile(r"\brst:0x")
 USB_CHIPS = {0x303A: "the chip's own USB (ESP32-C3)", 0x10C4: "CP210x (38-pin DevKit)",
              0x1A86: "CH340 (30-pin DevKit)"}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-FAKE_WIFI = "kybernetics-usb-test"
+MISSING_WIFI = "kybernetics-usb-test"  # a network that isn't there: the away-from-home check
 IMPROV_STATE, IMPROV_ERROR, IMPROV_RESULT = 0x01, 0x02, 0x04
 IMPROV_STATES = {2: "ready for Wi-Fi details", 3: "joining", 4: "on Wi-Fi"}
+WIFI_SCAN = REPO / "tools" / "usb-test" / "wifi-scan.ps1"
 
 
 class Results:
@@ -203,19 +196,6 @@ def find_port() -> str:
     raise SystemExit("No ESP32 found on USB (looked for Espressif, CP210x and CH340 ports). Plug it in, or pass --port.")
 
 
-def newest_media_dir() -> Path | None:
-    runs = sorted((REPO / "test-results").glob("*/media"), key=lambda p: max(f.stat().st_mtime for f in [p, *p.iterdir()]))
-    return runs[-1] if runs else None
-
-
-def read_header(image: bytes) -> tuple[int, int, int, int, int]:
-    """kind, width, height, length, crc32 from a media image's 4 KB header (media_format.h)."""
-    if image[:4] != b"ESPM":
-        raise ValueError("not a media image (no ESPM header)")
-    _version, kind, width, height, length, crc = struct.unpack("<HHHHII", image[4:20])
-    return kind, width, height, length, crc
-
-
 def strings(data: bytes) -> list[str]:
     """The strings in an Improv RPC result: command, total length, then length-prefixed strings."""
     out, j = [], 2
@@ -240,25 +220,56 @@ def improv_state(screen: Screen) -> int | None:
     return state[-1] if state else None
 
 
-def http(url: str, body: bytes | None = None, timeout: float = 30) -> tuple[int, str]:
-    request = urllib.request.Request(url, data=body, method="POST" if body is not None else "GET")
-    if body is not None:
-        request.add_header("Content-Type", "application/octet-stream")
+def http(url: str, timeout: float = 30) -> tuple[int, str]:
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as answer:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as answer:
             return answer.status, answer.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode("utf-8", "replace")
 
 
+def on_air(r: Results, name: str, seconds: float = 30) -> None:
+    """Scans with this computer's Wi-Fi until the hotspot shows up: what a phone looking for it sees."""
+    if sys.platform != "win32":
+        r.note("on the air: skipped (the scan uses Windows' Wi-Fi)")
+        return
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(WIFI_SCAN),
+                                   "-Match", "^ESPER-"], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            r.note(f"on the air: skipped (couldn't scan: {error})")
+            return
+        rows = [line.split("\t") for line in done.stdout.splitlines() if line.strip()]
+        if not rows and done.returncode:
+            r.note(f"on the air: skipped (the scan failed: {done.stderr.strip()[-300:]})")
+            return
+        if rows and rows[0][0] in ("no-adapter", "no-access"):
+            r.note("on the air: skipped (" + ("this computer has no Wi-Fi adapter" if rows[0][0] == "no-adapter"
+                                              else f"Windows didn't allow a Wi-Fi scan: {' '.join(rows[0][1:])}") + ")")
+            return
+        seen = {row[0]: row for row in rows if len(row) >= 3}
+        if name in seen:
+            _, rssi, channel = seen[name][:3]
+            r.check("its hotspot is on the air", True,
+                    f"{name} at {rssi} dBm on channel {channel}, in this computer's own Wi-Fi scan")
+            return
+        if time.monotonic() > deadline:
+            others = ", ".join(seen) or "no ESPER- hotspots at all"
+            r.check("its hotspot is on the air", False,
+                    f"{name} isn't in this computer's Wi-Fi scan after {int(seconds)} s ({others}): a phone won't see it either")
+            return
+        time.sleep(2)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--port", help="the screen's serial port (default: the first ESP32 found)")
-    parser.add_argument("--media-dir", help="sends to use (default: the most recent test-results/*/media)")
     parser.add_argument("--wifi", help="your Wi-Fi's name, to join for real (password in ESPER_WIFI_PASSWORD)")
     parser.add_argument("--keep", action="store_true", help="leave the screen as the test left it")
     parser.add_argument("--watch", action="store_true", help="only print the screen's log, without restarting it")
-    parser.add_argument("--fresh", action="store_true", help="only back up, wipe and restart the screen, for set-up by hand")
+    parser.add_argument("--fresh", action="store_true", help="only back up, wipe and restart the screen, for set-up on a phone")
     parser.add_argument("--restore", metavar="DIR", help="only put back the settings and picture backed up in DIR")
     args = parser.parse_args()
 
@@ -267,15 +278,11 @@ def main() -> int:
         return watch(port)
     if args.fresh or args.restore:
         return fresh_or_restore(port, args.restore)
-    media_dir = Path(args.media_dir) if args.media_dir else newest_media_dir()
-    images = sorted(media_dir.glob("*.media")) if media_dir else []
-    if not images:
-        raise SystemExit("No sends to use: run scripts\\emulator-test.cmd first (it keeps them in media\\), or pass --media-dir.")
     folder = REPO / "test-results" / f"{time.strftime('%Y%m%d-%H%M%S')}-usb"
     folder.mkdir(parents=True)
     r = Results(folder)
     screen = Screen(port, r)
-    print(f"Sends from {media_dir} ({len(images)}); results in {folder}")
+    print(f"Results in {folder}")
 
     print("\n== Backing up the screen's settings and picture area")
     esptool(port, "read-flash", hex(NVS_AT), hex(NVS_SIZE), str(folder / "nvs-before.bin"))
@@ -308,41 +315,17 @@ def main() -> int:
         state = improv_state(screen)
         r.check("Improv: ready for Wi-Fi details", state == 2, IMPROV_STATES.get(state, f"state {state}"))
 
-        print("\n== 2. Set-up: Wi-Fi details over USB (the same join the hotspot page runs)")
+        print("\n== 2. Its hotspot, as a phone looking for it sees it")
+        if hotspot:
+            on_air(r, hotspot.group(1))
+        else:
+            r.note("on the air: skipped (no hotspot name in its log)")
+
+        print("\n== 3. Set-up: Wi-Fi details over USB (the same join the hotspot page runs)")
         if args.wifi:
             url = join_real(screen, r, args.wifi, os.environ.get("ESPER_WIFI_PASSWORD", ""))
         else:
-            join_fake(screen, port, r)
-
-        print(f"\n== 3. Each send the app made, {'over Wi-Fi to ' + url if url else 'written over USB'}")
-        for image_path in images:
-            image = image_path.read_bytes()
-            kind, _width, _height, length, crc = read_header(image)
-            name = KINDS.get(kind, f"kind {kind}")
-            if url:
-                status, answer = http(url + "media", image)
-                lines, _ = screen.lines(DRAWN.get(kind, r"CRC 0x"), 20)
-                more, _ = screen.lines(None, 1.5)
-                text, reply_ok = "\n".join(lines + more), status == 200 and '"ok":true' in answer
-                extra, restarts = f"HTTP {status}; ", len(BOOT.findall("\n".join(lines + more)))
-            else:
-                screen.close()
-                esptool(port, "write-flash", hex(MEDIA_AT), str(image_path))
-                screen.open()
-                text, reply_ok, extra = start(screen, 15), True, ""
-                restarts = len(BOOT.findall(text)) - 1  # the one restart we asked for
-            read_back = re.search(rf"{re.escape(name)}, {length} bytes, CRC 0x{crc:08x} OK", text)
-            drawn = re.search(DRAWN[kind], text) if kind in DRAWN else True
-            crashed = CRASH.search(text)
-            detail = (f"CRC 0x{crc:08x} read back, drawn" if read_back and drawn else
-                      "no CRC line" if not read_back else "not drawn")
-            ok = r.check(f"{image_path.name}: {name}, {length} bytes",
-                         bool(read_back and drawn and reply_ok and not crashed and restarts <= 0),
-                         extra + detail + ("; CRASHED" if crashed else "") + ("; restarted" if restarts > 0 else ""))
-            if ok and kind == 4:
-                live_shots(screen, r)
-            elif ok and kind == 8:
-                live_bottle(screen, r)
+            join_missing(screen, port, r)
 
         print("\n== 4. The gyro over USB")
         screen.send("imu?")
@@ -352,7 +335,7 @@ def main() -> int:
         screen.close()
         if args.keep:
             print("\n== Leaving the screen as the test left it (--keep)")
-            r.note(f"on your Wi-Fi at {url}" if url else "fresh: no Wi-Fi saved, the last send showing")
+            r.note(f"on your Wi-Fi at {url}" if url else "fresh: no Wi-Fi saved, the test card showing")
         else:
             print("\n== 5. Putting its settings and picture back")
             esptool(port, "write-flash", hex(NVS_AT), str(folder / "nvs-before.bin"),
@@ -399,17 +382,17 @@ def join_real(screen: Screen, r: Results, name: str, password: str) -> str | Non
     except OSError as error:
         reached = r.check("reached from this computer (GET /info)", False,
                           f"{error}: this computer may not be on the same network (a guest Wi-Fi, or a router "
-                          "that keeps wireless devices apart); the sends go over USB instead")
+                          "that keeps wireless devices apart)")
     return url if reached else None
 
 
-def join_fake(screen: Screen, port: str, r: Results) -> None:
-    r.note(f'no -Wifi given: joining a network that doesn\'t exist ("{FAKE_WIFI}"), up to 40 s...')
-    payload = bytes([len(FAKE_WIFI)]) + FAKE_WIFI.encode() + bytes([0])
+def join_missing(screen: Screen, port: str, r: Results) -> None:
+    r.note(f'no -Wifi given: giving it a network that isn\'t there ("{MISSING_WIFI}"), up to 40 s...')
+    payload = bytes([len(MISSING_WIFI)]) + MISSING_WIFI.encode() + bytes([0])
     packets, log = screen.improv(0x01, payload, until=IMPROV_RESULT, seconds=40)
     more, _ = screen.lines(None, 2)
     text = "\n".join(log + more)
-    why = re.search(rf'couldn\'t join "{FAKE_WIFI}": ([^\n]+)', text)
+    why = re.search(rf'couldn\'t join "{MISSING_WIFI}": ([^\n]+)', text)
     refused = any(k == IMPROV_ERROR and d[:1] == b"\x03" for k, d in packets)
     r.check("join runs, then fails cleanly", bool(why) and refused and not CRASH.search(text),
             (why.group(1) if why else "no 'couldn't join' line") + ("; Improv: unable to connect" if refused else "; no Improv error"))
@@ -422,37 +405,18 @@ def join_fake(screen: Screen, port: str, r: Results) -> None:
     lines, reopened = screen.lines(r"can't reach the saved Wi-Fi: opening the setup hotspot", 90)
     more, _ = screen.lines(r"hotspot on:", 5)
     text = "\n".join(lines + more)
-    r.check(f'tries the saved Wi-Fi "{FAKE_WIFI}"', f'joining saved Wi-Fi "{FAKE_WIFI}"' in text)
+    r.check(f'tries the saved Wi-Fi "{MISSING_WIFI}"', f'joining saved Wi-Fi "{MISSING_WIFI}"' in text)
     r.check("gives up and reopens the hotspot", reopened and "hotspot on:" in text,
             "as when you take it away from home" if reopened else "no 'opening the setup hotspot' line in 90 s")
     screen.close()
     esptool(port, "erase-region", hex(NVS_AT), hex(NVS_SIZE))
-    r.note("wiped the made-up Wi-Fi again: fresh for the sends")
+    r.note("wiped those Wi-Fi details again: fresh")
     screen.open()
 
 
-def live_shots(screen: Screen, r: Results) -> None:
-    for command, expect, label in (("shots ?", r"shots: count \d+", "report"),
-                                   ("shots 7", r"shots: count 7", "set the count"),
-                                   ("shots drink 2", r"shots: drink \w+", "pick a drink"),
-                                   ("shots turn 1", r"shots: drink \w+, turn 1", "turn sideways")):
-        screen.send(command)
-        lines, ok = screen.lines(expect, 5)
-        r.check(f"  {command} ({label})", ok, next((l.split(": ", 1)[1] for l in lines if re.search(expect, l)), "no answer"))
-
-
-def live_bottle(screen: Screen, r: Results) -> None:
-    screen.send("bottle spin")
-    lines, ok = screen.lines(r"bottle: stopped, pointing", 15)
-    r.check("  bottle spin", ok, next((l.split("bottle: ", 1)[1] for l in lines if "stopped" in l), "didn't stop in 15 s"))
-    screen.send("bottle truth")
-    lines, ok = screen.lines(r"bottle: truth: ", 8)
-    r.check("  bottle truth", ok, next((l.split("truth: ", 1)[1][:60] for l in lines if "truth: " in l), "no truth shown"))
-
-
 def fresh_or_restore(port: str, restore: str | None) -> int:
-    """--fresh: backs up the settings and picture, wipes them and restarts the screen as if new.
-    --restore DIR: writes back a --fresh (or test run) backup and restarts the screen."""
+    """--fresh: backs up the settings and picture, wipes them, restarts the screen as if new and
+    checks its hotspot is on the air. --restore DIR: writes back a --fresh (or test run) backup."""
     if restore:
         folder = Path(restore).resolve()
         if not (folder / "nvs-before.bin").exists() or not (folder / "media-before.bin").exists():
@@ -483,6 +447,8 @@ def fresh_or_restore(port: str, restore: str | None) -> int:
     else:
         r.check("starts fresh", "no Wi-Fi saved yet" in text and bool(hotspot),
                 f'hotspot "{hotspot.group(1)}" is on (no password); the test card is showing' if hotspot else "no hotspot line")
+        if hotspot:
+            on_air(r, hotspot.group(1))
         print(f"\nTo put it back afterwards: scripts\\usb-test.cmd -Restore {folder}")
     r.log.close()
     return 0 if all(ok for _, ok, _ in r.checks) else 1

@@ -1,7 +1,7 @@
 {
   "name": "kybernetics-android",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,8 +9,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "tauri": "tauri",
-    "app:dev": "tauri dev",
-    "mock": "python3 tools/mock-screen/mock_screen.py"
+    "app:dev": "tauri dev"
   },
   "dependencies": {
     "@fontsource/bungee": "^5.3.0",

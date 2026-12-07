@@ -62,8 +62,7 @@ export default function SetupPanel({ setup, onCheckScreen }: { setup: Setup; onC
         </button>
       </div>
       <p className="helper">
-        A real screen is always {SETUP_ADDRESS} on its hotspot. To try this with the mock screen, use its address instead: your
-        computer’s address and the port (10.0.2.2:PORT in the Android emulator, 127.0.0.1:PORT in the iPhone Simulator).
+        A screen is always {SETUP_ADDRESS} on its own hotspot.
       </p>
       {!setup.base ? <p className="board-error">That isn’t an address.</p> : null}
 
@@ -164,7 +163,7 @@ export default function SetupPanel({ setup, onCheckScreen }: { setup: Setup; onC
           >
             Allow “Nearby Wi-Fi devices”
           </button>{' '}
-          (Android 13 and newer). Not needed yet: it is for joining the screen’s hotspot from inside the app later.
+          (Android 13 and newer): lets set-up find the screen’s hotspot and join it from the app.
         </p>
       ) : null}
     </section>

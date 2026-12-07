@@ -37,23 +37,6 @@ fn log_line(level: String, text: String) {
     }
 }
 
-/// The opt-in smoke test's plan (src/native/autotest.ts): `--autotest '<json>'` on the command line
-/// (`xcrun simctl launch booted io.github.kybernetics --autotest '{…}'` on the iPhone Simulator),
-/// or the ESPER_AUTOTEST environment variable. Android passes it as an intent extra instead.
-#[tauri::command]
-fn autotest_plan() -> Option<String> {
-    let mut args = std::env::args().skip_while(|arg| arg != "--autotest").skip(1);
-    args.next()
-        .or_else(|| std::env::var("ESPER_AUTOTEST").ok())
-        .filter(|plan| !plan.trim().is_empty())
-}
-
-/// Lets the smoke test close the app when it is done.
-#[tauri::command]
-fn exit_app(app: tauri::AppHandle) {
-    app.exit(0);
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -84,8 +67,6 @@ pub fn run() {
             files::open_wifi_settings,
             platform_info,
             log_line,
-            autotest_plan,
-            exit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kybernetics");

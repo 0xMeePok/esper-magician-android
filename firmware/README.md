@@ -41,6 +41,14 @@ own settings for each board (`firmware/sdkconfig.defaults` and `sdkconfig.board.
   one slot, a new version can't be written beside the running one. Nothing does that with Wi-Fi on
   anyway, since only the Link did. (The website's firmware README says only the C3 is too big
   with Wi-Fi on; at 1.23.0 the DevKits are too, by 22 KB.)
+- **On the C3 Super Mini only: its radio capped at 10 dBm**
+  ([`sdkconfig.wifi.c3-mini`](sdkconfig.wifi.c3-mini)). The Super Mini's little antenna garbles
+  the signal at full power (20 dBm), so with the website's settings its `ESPER-XXXXXX` hotspot
+  didn't show up on a phone, or on a PC a metre away. The website's firmware knows (`board.h`,
+  `BOARD_RADIO_MAX_TX_QDBM`: 8.5 dBm "is the usual cure") but only turns the power down for the
+  Link, which this build leaves out. 10 dBm is the lowest ESP-IDF's setting allows. Capped, the
+  same board's hotspot shows at about -65 dBm on a PC across the desk. Keep a capped C3 within a
+  room or two of your router.
 
 Everything else is the website's 1.23.0: pictures, GIFs, text designs, the shot counter,
 Forehead, Spin the Bottle, the clock, the button and the gyro.
@@ -97,9 +105,13 @@ website's layout back too.
 - In each player: Wi-Fi on and the Link off (in its settings, and its strings: the Wi-Fi routes
   `/info`, `/media`, `/log`, `/setup`, `/scan`, `/status` are in, and the "Wi-Fi off" and Link
   lines aren't), its own board, and player 1.23.0.
-- **None of these has run on a board yet.** The website's firmware README says Wi-Fi and the C3
-  build haven't run on hardware either. The apps are tested against the mock screen, which
-  answers as a 1.23.0 player with Wi-Fi does.
+- **The C3 Super Mini build runs on a real C3** (7 Dec, on the Windows PC): it starts, opens its
+  hotspot, shows the test card, takes Wi-Fi details and fails cleanly on a network that isn't
+  there (`scripts\usb-test.cmd`), and with the 10 dBm cap its hotspot is on the air at about
+  -65 dBm, seen in the PC's own Wi-Fi scan. Its player's SHA-256 is `417e8345…7129e65`
+  (`SHA256SUMS`).
+- **The two DevKit builds haven't run on a board yet**, so their first install is also their
+  first test.
 
 ## Building them again
 
@@ -110,4 +122,6 @@ powershell -ExecutionPolicy Bypass -File firmware\build-wifi-players.ps1
 ```
 
 It builds all three, rewrites `esper-1.9-wifi\` and `SHA256SUMS`, and leaves the website
-checkout as it was. Keep this folder the same in the Android and iPhone repos.
+checkout as it was. A board with its own `sdkconfig.wifi.<board>` (only `c3-mini` so far) gets
+it on top, and the script stops if any of its settings didn't make it into the build. Keep this
+folder the same in the Android and iPhone repos.

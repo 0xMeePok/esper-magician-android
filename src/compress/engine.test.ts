@@ -122,10 +122,17 @@ describe('flash layout (ASH-33)', () => {
     expect(partition(FACTORY_LAYOUT, 'otadata').size).toBe(0x2000)
   })
 
-  // The firmware lives in the website repo (kybernetics); this app repo has no firmware/.
-  it.skipIf(!existsSync(join(process.cwd(), 'firmware')))('matches the partition tables in firmware/', () => {
+  // The website repo (kybernetics) has these tables. This app's firmware/ holds only its Wi-Fi
+  // player build, with its own table (partitions.wifi.csv, checked below).
+  it.skipIf(!existsSync(join(process.cwd(), 'firmware', 'partitions.media.csv')))('matches the partition tables in firmware/', () => {
     expect(readCsv('partitions.media.csv')).toEqual(PLAYER_LAYOUT.partitions)
     expect(readCsv('partitions.factory.csv')).toEqual(FACTORY_LAYOUT.partitions)
+  })
+
+  // One big app slot where the website has two, but the picture exactly where the website keeps it.
+  it.skipIf(!existsSync(join(process.cwd(), 'firmware', 'partitions.wifi.csv')))('keeps the picture where the Wi-Fi player build does', () => {
+    const media = readCsv('partitions.wifi.csv').find((part) => part.name === 'media')
+    expect(media).toEqual(partition(PLAYER_LAYOUT, 'media'))
   })
 
   it('leaves 2.18 MB for one picture (2.43 MB with the factory app) and formats sizes plainly', () => {

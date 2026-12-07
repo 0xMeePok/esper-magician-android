@@ -140,8 +140,8 @@ function linkedScreen(text: string): string | null {
 
 /**
  * Turns what someone types into the screen's address: its hotspot name ("ESPER-49F5C0", which is
- * also its name on the Wi-Fi), "esper-49f5c0.local", an IP address (with a port, for the mock
- * screen), a full http address, or a `?screen=` link from the setup page.
+ * also its name on the Wi-Fi), "esper-49f5c0.local", an IP address (with a port if it has one),
+ * a full http address, or a `?screen=` link from the setup page.
  */
 export function screenAddress(input: string): string | null {
   const text = input.trim()
