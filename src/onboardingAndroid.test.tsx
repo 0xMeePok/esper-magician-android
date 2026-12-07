@@ -1,18 +1,23 @@
 // @vitest-environment happy-dom
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setSetupDriver } from './flash/setup.ts'
-import { setFlashDriver } from './flash/useFlash.ts'
-import { clearAppLog } from './native/appLog.ts'
+import { disconnectScreenWifi } from './flash/screenWifi.ts'
+import { clearAppLog, formatAppLog } from './native/appLog.ts'
+import type { ScreenRequest } from './native/http.ts'
 import { readOnboarded, setOnboardingRequired } from './onboarding.ts'
-import { button, calls, click, fakeFlash, fakeSetup, mount, resetCalls, settle, submit, type, unmount, waitFor } from './onboardingTestKit.tsx'
+import { button, calls, click, mount, resetCalls, resetScreen, settle, submit, type, unmount, waitFor } from './onboardingTestKit.tsx'
 
 /**
- * Set-up in the Android app: it looks for the screen's ESPER-… hotspot in the phone's own Wi-Fi scan
- * and joins it itself (MainActivity.kt findHotspots / joinHotspot / leaveHotspot). The bridge here
+ * Set-up in the Android app: it looks for the screen's own ESPER-… Wi-Fi in the phone's Wi-Fi scan
+ * and joins it itself with the password the screen shows (MainActivity.kt findHotspots / joinHotspot). The bridge here
  * is a stand-in that answers as MainActivity does; it has to be on the page before the app loads,
- * because the app decides it is on Android when it starts.
+ * because the app decides it is on Android when it starts. The screen at the far end of the app's
+ * requests is a stand-in too (onboardingTestKit.tsx answerScreen).
  */
+vi.mock('./native/http.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./native/http.ts')>()),
+  screenRequest: async (request: ScreenRequest) => (await import('./onboardingTestKit.tsx')).answerScreen(request),
+}))
 const android = vi.hoisted(() => {
   const state = {
     scans: 0,
@@ -30,8 +35,8 @@ const android = vi.hoisted(() => {
       if (state.scans++ === 0) return answer({ ok: false, problem: 'permission', detail: 'asked for Nearby devices' })
       return answer({ ok: true, hotspots: [{ ssid: 'ESPER-118AC0', rssi: -67, mhz: 2412 }], networks: 6, scanAsked: true })
     },
-    joinHotspot: (ssid: string) => {
-      state.asked.push(`joinHotspot ${ssid}`)
+    joinHotspot: (ssid: string, password: string) => {
+      state.asked.push(`joinHotspot ${ssid} ${password}`)
       send({ text: `asking to join ${ssid}`, state: 'asking' })
       setTimeout(() => send(state.joinOutcome), 20)
       return answer({ ok: true, detail: 'asking Android' })
@@ -51,10 +56,9 @@ beforeEach(() => {
   document.body.innerHTML = ''
   globalThis.indexedDB = new IDBFactory()
   localStorage.clear()
-  // The app runs with the website's Wi-Fi switch on (.env.production).
-  vi.stubEnv('VITE_WIFI', 'true')
   clearAppLog()
   resetCalls()
+  resetScreen()
   android.scans = 0
   android.asked = []
   android.joinOutcome = { state: 'joined', text: 'on ESPER-118AC0' }
@@ -63,62 +67,66 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  vi.unstubAllEnvs()
   unmount()
+  disconnectScreenWifi()
   window.history.replaceState(null, '', '/pictures')
-  setFlashDriver()
-  setSetupDriver()
   setOnboardingRequired(false)
 })
 
 const text = () => document.body.textContent ?? ''
 
-async function toHotspotStep() {
+async function toJoinStep() {
   await mount('/')
   await click(button('Set up my screen'))
   await click(button('It’s showing a QR code'))
 }
 
 describe('set-up on Android', () => {
-  it('asks for Nearby devices, finds the screen’s hotspot, joins it, and lets go of it once the screen is on the Wi-Fi', async () => {
-    setSetupDriver(fakeSetup([{ state: 'joined', ssid: 'HomeWiFi', url: 'http://192.168.0.31/' }]))
-    setFlashDriver(fakeFlash())
-    await toHotspotStep()
+  it('asks for Nearby devices, finds the screen’s Wi-Fi, joins it with its password, and stays on it', async () => {
+    await toJoinStep()
 
     expect(text()).toContain('the “Nearby devices” permission')
     await click(button('Allow'))
     expect(text()).toContain('ESPER-118AC0')
     expect(text()).toContain('good (-67 dBm)')
-    expect(text()).toContain('Pick your screen below. Android asks if the app can join it')
+    expect(text()).toContain('Pick your screen below and type the password it shows')
 
-    await click(button('Join'))
-    await waitFor(() => text().includes('ESPER-118AC0 is listening'))
-    expect(android.asked).toContain('joinHotspot ESPER-118AC0')
-    expect(calls.status?.[0]).toEqual(['http://192.168.4.1/'])
-
-    await click(document.querySelector('input[name="onboarding-network"][value="HomeWiFi"]'))
-    await type(document.querySelector('.onboarding__network input[type="password"]'), 'hunter22')
+    await click(button('Pick'))
+    const join = () => button('Join ESPER-118AC0') as HTMLButtonElement | undefined
+    // The screen's password is 12 digits: too short isn't sent.
+    await type(document.querySelector('.onboarding__network input'), '4821')
+    expect(join()?.disabled).toBe(true)
+    await type(document.querySelector('.onboarding__network input'), '482177305512')
+    expect(join()?.disabled).toBe(false)
     await submit(document.querySelector('.onboarding__network'))
+
     await waitFor(() => text().includes('Your screen is ready'))
-    expect(android.asked).toContain('leaveHotspot')
-    expect(calls.findScreen?.[0]).toEqual(['http://192.168.0.31/'])
+    expect(android.asked).toContain('joinHotspot ESPER-118AC0 482177305512')
+    expect(calls.screen?.[0]).toEqual(['GET', 'http://192.168.4.1/info'])
+    // It stays on the screen's Wi-Fi to send to it there; it never asks the screen to join another network.
+    expect(android.asked).not.toContain('leaveHotspot')
+    expect(calls.screen?.every(([method, url]) => method === 'GET' && String(url).startsWith('http://192.168.4.1/'))).toBe(true)
 
     await click(button('Start using Kybernetics'))
-    expect(readOnboarded()?.screen).toBe('http://192.168.0.31/')
+    expect(readOnboarded()?.screen).toBe('http://192.168.4.1/')
     expect(document.querySelector('nav.dock')).toBeTruthy()
+    // The password went to Android only.
+    expect(formatAppLog()).not.toContain('482177305512')
+    expect(JSON.stringify({ ...localStorage })).not.toContain('482177305512')
   }, 15000)
 
-  it('says why Android couldn’t join the hotspot, and offers the manual way', async () => {
-    setSetupDriver(fakeSetup([]))
+  it('says why Android couldn’t join the screen’s Wi-Fi, and offers the QR code', async () => {
     android.joinOutcome = { state: 'failed', text: 'You said no.' }
-    await toHotspotStep()
+    await toJoinStep()
     await click(button('Allow'))
-    await click(button('Join'))
+    await click(button('Pick'))
+    await type(document.querySelector('.onboarding__network input'), '482177305512')
+    await submit(document.querySelector('.onboarding__network'))
     await settle(200)
     expect(document.querySelector('.onboarding__hotspot [role="alert"]')?.textContent).toBe(
-      'Couldn’t join it: You said no. Try again, or join it yourself below.',
+      'Couldn’t join it: You said no. Check the password, or join it with the QR code below.',
     )
-    expect(calls.status).toBeUndefined()
+    expect(calls.screen).toBeUndefined()
     await click(button('show how'))
     expect(text()).toContain('Point your phone’s camera at the QR code on the screen and tap to join ESPER-…')
     expect(text()).toContain('If Android asks whether to stay connected, choose to stay.')

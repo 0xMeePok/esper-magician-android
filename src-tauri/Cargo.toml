@@ -1,6 +1,6 @@
 [package]
 name = "esper-magician"
-version = "0.4.1"
+version = "0.4.2"
 description = "Kybernetics: put pictures, signs and games on your screen over Wi-Fi"
 authors = ["ESPER Magician"]
 license = "MIT"

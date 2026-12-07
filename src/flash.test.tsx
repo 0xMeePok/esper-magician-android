@@ -10,10 +10,11 @@ import { DEVICE_STORAGE_KEY, readKnownDevice } from './flash/deviceStore.ts'
 import { parseClock } from './clock/clockCore.ts'
 import { resetExampleTurn } from './exampleTurn.ts'
 import { CLOCK_TYPE, readMediaHeader } from './flash/mediaImage.ts'
-import type { PlayerKind } from './flash/firmware.ts'
 import { browserDriver, setFlashDriver, type FlashDriver } from './flash/useFlash.ts'
 import { UsbError } from './flash/usb.ts'
 import { WifiError } from './flash/wifi.ts'
+import { fakeScreenWifi } from './flash/fakeScreenWifi.ts'
+import { setScreenWifi } from './flash/screenWifi.ts'
 
 class FakeImage {
   onload: (() => void) | null = null
@@ -49,8 +50,6 @@ type Fakes = {
   readLog?: FlashDriver['readLog']
   /** What the fake screen prints once its port is opened, as a real one would. */
   boardOutput?: (sent: { crc32: number; length: number } | null) => string
-  /** Which player the screen says it runs before a USB send (the app has both); null: it doesn't say. */
-  kind?: PlayerKind | null
 }
 
 /** The last picture handed to the fake flasher, read back from its header. */
@@ -67,14 +66,8 @@ function fakeDriver(fakes: Fakes = {}): FlashDriver {
       record('choosePort')
       return fakes.port === undefined ? PORT : fakes.port
     },
-    playerKind: async (port, onText) => {
-      record('playerKind', port)
-      if (fakes.kind === 'link') onText(new TextEncoder().encode('I (400) esper: Wi-Fi off in this build: send pictures over USB\r\n'))
-      return fakes.kind ?? null
-    },
-    loadFirmware: async (board, kind) => {
+    loadFirmware: async (board) => {
       record('loadFirmware', board)
-      record('firmwareKind', kind)
       return {
         manifest: { name: 'ESPER player', version: '1.1.0', board, mediaOffset: 0x1d0000, builds: [{ chipFamily: 'ESP32', parts: [] }] },
         chipFamily: 'ESP32',
@@ -163,6 +156,7 @@ afterEach(() => {
     act(() => root?.unmount())
     root = null
   }
+  setScreenWifi(null)
   setFlashDriver()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
@@ -227,7 +221,7 @@ function flashText() {
 }
 
 describe('put it on my screen (ASH-19)', () => {
-  // Wi-Fi is off for now (features.ts); these keep its sends and set-up working for when it's back.
+  // The older home-network mode is off (VITE_WIFI, features.ts); these keep its sends and set-up working.
   beforeEach(() => {
     vi.stubEnv('VITE_WIFI', 'true')
   })
@@ -284,31 +278,6 @@ describe('put it on my screen (ASH-19)', () => {
     // Upright again: the sideways clock that was sent isn't what would go now.
     await click(container.querySelector('input[type="radio"][value="0"]'))
     expect(clock?.textContent).not.toContain('On the screen')
-  })
-
-  it('puts back the player the screen runs: the website’s, which has no Wi-Fi to set up', async () => {
-    setFlashDriver(fakeDriver({ kind: 'link' }))
-    const container = await mount()
-    await upload(container)
-    await click(usbButton())
-    await settle(60)
-    // It read the screen's start-up log first, so the log shows what it said.
-    expect(calls.playerKind).toHaveLength(1)
-    expect(calls.firmwareKind).toEqual([['link']])
-    expect(calls.write).toHaveLength(1)
-    expect(document.querySelector('form.flash__wifi')).toBeNull()
-    expect(flashText()).toContain(FLASH_COPY.done)
-    expect(flashText()).toContain(FLASH_COPY.doneUsbOnly)
-  })
-
-  it('gives a screen that doesn’t say which player it runs the one with Wi-Fi on', async () => {
-    setFlashDriver(fakeDriver({ kind: null }))
-    const container = await mount()
-    await upload(container)
-    await click(usbButton())
-    await settle(60)
-    expect(calls.firmwareKind).toEqual([['wifi']])
-    expect(document.querySelector('form.flash__wifi')).toBeTruthy()
   })
 
   it('installs over USB the first time, sets up Wi-Fi, and remembers the screen', async () => {
@@ -746,17 +715,34 @@ describe('with Wi-Fi off, as it ships for now', () => {
     vi.stubEnv('VITE_WIFI', 'false')
   })
 
-  it('offers only USB, even for a screen this browser sent to over Wi-Fi before', async () => {
+  it('asks to join the screen’s own Wi-Fi first, with USB too, and never uses an old home-network address', async () => {
     localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify({ url: URLS[0], localUrl: URLS[1], savedAt: 1 }))
     setFlashDriver(fakeDriver())
     const container = await mount()
     await upload(container)
-    expect(wifiButton()).toBeUndefined()
-    expect(document.querySelector('.flash__connect')).toBeNull()
+    expect(document.querySelector('.screen-wifi')?.textContent).toContain('ESPER-')
     expect(flashText()).not.toContain(FLASH_COPY.sendingTo)
-    expect(flashText()).toContain(FLASH_COPY.helperUsb)
-    expect(flashText()).not.toContain('Wi-Fi')
+    expect(flashText()).toContain(FLASH_COPY.connectFirst)
+    expect(wifiButton()?.getAttribute('aria-disabled')).toBe('true')
     expect(usbButton()?.getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('sends over the screen’s own Wi-Fi once connected, with no cable', async () => {
+    setFlashDriver(fakeDriver())
+    const container = await mount()
+    await upload(container)
+    let fake: ReturnType<typeof fakeScreenWifi> | undefined
+    await act(async () => {
+      fake = fakeScreenWifi()
+    })
+    expect(document.querySelector('.screen-wifi')?.textContent).toContain('Connected to ESPER-AABBCC')
+    expect(flashText()).toContain(FLASH_COPY.helperWifi)
+    await click(wifiButton()!)
+    await settle(60)
+    expect(fake!.media).toHaveLength(1)
+    expect(readMediaHeader(fake!.media[0]!)).not.toBeNull()
+    expect(calls.write).toBeUndefined()
+    expect(flashText()).toContain(FLASH_COPY.done)
   })
 
   it('installs over USB without asking for Wi-Fi, and shows every line the screen prints', async () => {
@@ -787,13 +773,12 @@ describe('with Wi-Fi off, as it ships for now', () => {
     expect(document.querySelector('.serial__log')?.textContent).toContain('ESPER player 1.6.1')
   })
 
-  it("doesn't point to Wi-Fi when USB can't be used", async () => {
+  it('says when no screen is plugged into this phone', async () => {
     setFlashDriver({ ...fakeDriver(), choosePort: async () => null })
     const container = await mount()
     await upload(container)
     await click(usbButton())
     await settle()
     expect(flashText()).toContain('no screen is plugged into this phone')
-    expect(flashText()).not.toContain('Wi-Fi')
   })
 })

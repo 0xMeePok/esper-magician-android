@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearAppLog, formatAppLog } from '../native/appLog.ts'
-import { problemWords, scanNetworks, sendWifiDetails, setupBase, setupStatus } from './setup.ts'
 import { packMediaImage } from './mediaImage.ts'
 import { checkPlayer, findScreen, olderVersion, readLog, screenAddress, sendToScreen, WifiError } from './wifi.ts'
 
@@ -125,45 +124,6 @@ describe('readLog', () => {
   it('treats a screen without /log (older firmware) as unreachable', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('Not found', { status: 404 })))
     await expect(readLog(DEVICE, 0)).rejects.toMatchObject({ problem: 'unreachable' })
-  })
-})
-
-describe('Wi-Fi setup from the hotspot', () => {
-  it('reads the address to use, defaulting to http', () => {
-    expect(setupBase('192.168.4.1')).toBe('http://192.168.4.1/')
-    expect(setupBase(' 10.0.2.2:8080 ')).toBe('http://10.0.2.2:8080/')
-    expect(setupBase('https://192.168.4.1')).toBeNull()
-    expect(setupBase('')).toBeNull()
-  })
-
-  it('scans, sends the details form-encoded, and reads the status', async () => {
-    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('scan')) return json([{ ssid: 'Home & Co', rssi: -50, locked: true }])
-      if (url.endsWith('wifi')) return json({ ok: true, message: 'Joining' }, init?.method === 'POST' ? 202 : 404)
-      return json({ setup: true, hotspot: 'ESPER-49F5C0', state: 'joining', ssid: 'Home & Co', problem: '', url: '', local: 'http://esper-49f5c0.local/' })
-    })
-    vi.stubGlobal('fetch', fetch)
-    const base = 'http://192.168.4.1/'
-    await expect(scanNetworks(base)).resolves.toEqual([{ ssid: 'Home & Co', rssi: -50, locked: true }])
-    await sendWifiDetails(base, 'Home & Co', 'p@ss word')
-    const [, init] = fetch.mock.calls[1] as unknown as [string, RequestInit]
-    expect(new TextDecoder().decode(new Uint8Array(init.body as ArrayBuffer))).toBe('ssid=Home%20%26%20Co&password=p%40ss%20word')
-    expect(init.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded' })
-    await expect(setupStatus(base)).resolves.toMatchObject({ state: 'joining', hotspot: 'ESPER-49F5C0' })
-    // The password itself never goes in the app log.
-    expect(formatAppLog()).not.toContain('p@ss')
-  })
-
-  it("passes on the screen's reason when it won't take the details", async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json({ ok: false, message: 'Check the network name and password.' }, 400)))
-    await expect(sendWifiDetails('http://192.168.4.1/', 'x', '')).rejects.toThrow('Check the network name and password.')
-  })
-
-  it('says why joining failed in plain words', () => {
-    expect(problemWords('wrong password', 'Home')).toMatch(/password for Home was wrong/)
-    expect(problemWords('network not found (out of range, or 5 GHz only)', 'Home')).toMatch(/2\.4 GHz/)
-    expect(problemWords("the router didn't answer", 'Home')).toMatch(/didn’t answer/)
-    expect(problemWords('disconnected', 'Home')).toMatch(/couldn’t join Home \(disconnected\)/)
   })
 })
 

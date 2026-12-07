@@ -1,7 +1,8 @@
 import type { BoardId } from '../boards.ts'
 import { flashLayout, partition } from '../flashLayout.ts'
 
-export type FirmwarePart = { path: string; offset: number; size: number; sha256: string }
+/** `signature`: the player's, for updates over Wi-Fi (firmware/tools/web_firmware.py). */
+export type FirmwarePart = { path: string; offset: number; size: number; sha256: string; signature?: string }
 
 /**
  * public/firmware/esper-1.9/<board>/manifest.json, written by firmware/tools/build_web.sh. The
@@ -17,18 +18,6 @@ export type FirmwareManifest = {
 }
 
 export const FIRMWARE_BASE = '/firmware/esper-1.9/'
-
-/**
- * The app carries two players for each board: the website's (`link`: Wi-Fi off, the radio Link
- * between boards on) and the same version built with Wi-Fi on (`wifi`, from the repo's
- * firmware/esper-1.9-wifi/, with one bigger slot for the player and the pictures in the same
- * place). A USB send installs the kind the screen already runs.
- */
-export type PlayerKind = 'link' | 'wifi'
-
-export const WIFI_FIRMWARE_BASE = '/firmware/esper-1.9-wifi/'
-
-const baseFor = (kind: PlayerKind) => (kind === 'wifi' ? WIFI_FIRMWARE_BASE : FIRMWARE_BASE)
 
 export type FlashPart = { data: Uint8Array; address: number }
 
@@ -72,10 +61,10 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 
 /**
  * Downloads the bootloader, partition table and player built for `board`, checking each against
- * the manifest. `kind` picks the website's player or the one with Wi-Fi on.
+ * the manifest.
  */
-export async function loadFirmware(board: BoardId, fetcher: typeof fetch = fetch, kind: PlayerKind = 'link'): Promise<Firmware> {
-  const base = `${baseFor(kind)}${board}/`
+export async function loadFirmware(board: BoardId, fetcher: typeof fetch = fetch): Promise<Firmware> {
+  const base = `${FIRMWARE_BASE}${board}/`
   const response = await fetcher(`${base}manifest.json`, { cache: 'no-cache' })
   if (!response.ok) throw new Error('The firmware could not be downloaded.')
   const manifest = parseManifest(await response.json(), board)

@@ -1,23 +1,19 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import DiscoveryPanel from '../DiscoveryPanel.tsx'
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import Footer from '../Footer.tsx'
 import { Brand } from '../Header.tsx'
 import ThemeToggle from '../ThemeToggle.tsx'
-import { problemWords, useSetup } from '../../flash/setup.ts'
 import { FLASH_COPY } from '../../flash/copy.ts'
+import { connectScreenWifi, useScreenWifi, type ScreenWifi } from '../../flash/screenWifi.ts'
 import { setupQrModules } from '../../flash/setupQr.ts'
-import { busy as flashBusy, flashDriver, useFlash } from '../../flash/useFlash.ts'
-import { screenAddress, WifiError, type ScreenInfo } from '../../flash/wifi.ts'
+import { useFlash } from '../../flash/useFlash.ts'
 import { mediaBudget } from '../../flashLayout.ts'
 import { addAppLog } from '../../native/appLog.ts'
-import { useDiscovery } from '../../native/discovery.ts'
 import { openWifiSettings } from '../../native/files.ts'
 import {
   CAN_FIND_HOTSPOTS,
   canJoinHotspotInApp,
   findHotspots,
   joinHotspot,
-  leaveHotspot,
   onScanPermission,
   signalWords,
   type HotspotScan,
@@ -29,22 +25,21 @@ import { SCREEN, SCREEN_ID } from '../../screens.ts'
 import './onboarding.css'
 
 /**
- * Set-up, before anything else in the app: from a screen fresh out of the box to it answering on
- * the home Wi-Fi. Each step is the real thing: the phone's own Wi-Fi scan for the screen's
- * ESPER-XXXXXX hotspot, the screen's GET /status and GET /scan, POST /wifi with the home Wi-Fi's
- * details, then GET /info at the address the screen reports. A screen that is already on the
- * Wi-Fi can be found instead (Bonjour, or its name or address), and one plugged into the phone
- * can skip to sending over USB, which installs the player and asks for the Wi-Fi after.
+ * Set-up, before anything else in the app, and again from the plug at the top of every page. It
+ * does one thing: gets this phone onto a screen's own Wi-Fi and connected to it. A screen (player
+ * 1.24.0 and newer) always runs its own Wi-Fi, ESPER-XXXXXX, with a 12-digit password, and a new
+ * one shows both on its join card with a QR code that joins it. The phone joins it (the Android
+ * app finds it in the phone's Wi-Fi scan and joins it itself, with the password), then the app asks
+ * the screen GET /info at 192.168.4.1 (src/flash/screenWifi.ts). A screen never joins another
+ * network here: putting screens on one network together is on the Boards page.
  */
 
-type Step = 'welcome' | 'power' | 'hotspot' | 'network' | 'back' | 'done' | 'existing' | 'usb'
-type Progress = { step: Step; hotspot?: string; ssid?: string; url?: string; localUrl?: string | null }
+type Step = 'welcome' | 'power' | 'join' | 'done' | 'usb'
+type Progress = { step: Step }
 
 const NUMBERED: readonly { step: Step; label: string }[] = [
   { step: 'power', label: 'power' },
-  { step: 'hotspot', label: 'its wi-fi' },
-  { step: 'network', label: 'your wi-fi' },
-  { step: 'back', label: 'find it' },
+  { step: 'join', label: 'its wi-fi' },
 ]
 
 const NOTHING = async (): Promise<never> => {
@@ -53,14 +48,17 @@ const NOTHING = async (): Promise<never> => {
 
 const WIFI_SETTINGS = ON_IOS ? 'Settings → Wi-Fi' : 'your phone’s Wi-Fi settings'
 
+/** What a new screen shows, as a stand-in until the phone knows its real name and password. */
+const EXAMPLE = { name: 'ESPER-A1B2C3', password: '482177305512' }
+
 function readProgress(): Progress {
   try {
     const raw = localStorage.getItem(ONBOARDING_PROGRESS_KEY)
-    const value = raw ? (JSON.parse(raw) as Progress) : null
-    // Coming back mid-way: the steps that wait on the screen start again from where it can be asked.
-    if (value?.step === 'back' && value.url) return value
-    if (value?.step === 'network' || value?.step === 'hotspot') return { step: 'hotspot' }
-    if (value?.step === 'power' || value?.step === 'existing' || value?.step === 'usb') return { step: value.step }
+    const value = raw ? (JSON.parse(raw) as { step?: string }) : null
+    // Coming back mid-way: joining starts again. (Older versions had steps for the home Wi-Fi,
+    // which set-up no longer does: those go back to joining the screen's own.)
+    if (value?.step === 'join' || value?.step === 'hotspot' || value?.step === 'network') return { step: 'join' }
+    if (value?.step === 'power' || value?.step === 'usb') return { step: value.step }
   } catch {
     // Nothing kept: start at the beginning.
   }
@@ -78,36 +76,15 @@ function saveProgress(progress: Progress) {
 
 export default function OnboardingPage() {
   const [progress, setProgressState] = useState<Progress>(readProgress)
-  const [found, setFound] = useState<{ url: string; info: ScreenInfo } | null>(null)
+  const [found, setFound] = useState<ScreenWifi | null>(null)
   // Opened again from the top bar's plug, after set-up was done: it can be left unfinished.
   const [again] = useState(onboardingAgain)
   const flash = useFlash({ screen: SCREEN, budget: mediaBudget(SCREEN_ID), source: NOTHING, identity: () => null })
-  const setup = useSetup(() => {
-    // Handled below, once /status says it joined.
-  })
   const setProgress = useCallback((next: Progress) => {
     saveProgress(next)
     setProgressState(next)
     window.scrollTo?.(0, 0)
   }, [])
-
-  // The screen answered on its hotspot: on to picking the home Wi-Fi, with its list of networks.
-  const { status, findNetworks } = setup
-  useEffect(() => {
-    if (progress.step === 'hotspot' && status?.setup) {
-      addAppLog('wifi', `${status.hotspot} answered on its hotspot`)
-      setProgress({ step: 'network', hotspot: status.hotspot })
-      void findNetworks()
-    }
-  }, [progress.step, status, findNetworks, setProgress])
-
-  // The screen joined: on to finding it on the home Wi-Fi.
-  const { join } = setup
-  useEffect(() => {
-    if (progress.step === 'network' && join.phase === 'joined') {
-      setProgress({ step: 'back', hotspot: progress.hotspot, ssid: join.ssid, url: join.url, localUrl: join.localUrl })
-    }
-  }, [progress.step, progress.hotspot, join, setProgress])
 
   const step = progress.step
   return (
@@ -128,51 +105,20 @@ export default function OnboardingPage() {
       <ThemeToggle />
       <main className="onboarding__main">
         {step === 'welcome' ? (
-          <Welcome
-            usb={flash.usbAvailable}
-            onNew={() => setProgress({ step: 'power' })}
-            onExisting={() => setProgress({ step: 'existing' })}
-            onUsb={() => setProgress({ step: 'usb' })}
-          />
+          <Welcome usb={flash.usbAvailable} onNew={() => setProgress({ step: 'power' })} onUsb={() => setProgress({ step: 'usb' })} />
         ) : (
           <>
             <Steps step={step} />
             {step === 'power' ? (
               <Card title="Plug your screen in" onBack={() => setProgress({ step: 'welcome' })}>
-                <Power onNext={() => setProgress({ step: 'hotspot' })} />
+                <Power onNext={() => setProgress({ step: 'join' })} />
               </Card>
             ) : null}
-            {step === 'hotspot' ? (
+            {step === 'join' ? (
               <Card title="Join your screen’s Wi-Fi" onBack={() => setProgress({ step: 'power' })}>
-                <HotspotStep setup={setup} />
-              </Card>
-            ) : null}
-            {step === 'network' ? (
-              <Card title="Put it on your Wi-Fi" onBack={() => setProgress({ step: 'hotspot' })}>
-                <NetworkStep setup={setup} hotspot={progress.hotspot ?? status?.hotspot ?? 'your screen'} />
-              </Card>
-            ) : null}
-            {step === 'back' && progress.url ? (
-              <Card title="Find it on your Wi-Fi">
-                <BackStep
-                  ssid={progress.ssid ?? 'your Wi-Fi'}
-                  url={progress.url}
-                  localUrl={progress.localUrl ?? null}
-                  onFound={(url, localUrl, info) => {
-                    flash.useScreen(url, localUrl)
-                    setFound({ url, info })
-                    setProgress({ step: 'done' })
-                  }}
-                  onTypeIt={() => setProgress({ step: 'existing' })}
-                />
-              </Card>
-            ) : null}
-            {step === 'existing' ? (
-              <Card title="Find your screen on your Wi-Fi" onBack={() => setProgress({ step: 'welcome' })}>
-                <ExistingStep
-                  flash={flash}
-                  onUse={(url, info) => {
-                    setFound({ url, info })
+                <JoinStep
+                  onConnected={(screen) => {
+                    setFound(screen)
                     setProgress({ step: 'done' })
                   }}
                 />
@@ -182,7 +128,7 @@ export default function OnboardingPage() {
               <Card title="Send to it over USB" onBack={() => setProgress({ step: 'welcome' })}>
                 <UsbStep
                   onStart={() => {
-                    markOnboarded(flash.device?.url ?? null)
+                    markOnboarded(null)
                     addAppLog('wifi', 'set-up: going on with USB')
                     navigate('pictures')
                   }}
@@ -194,8 +140,8 @@ export default function OnboardingPage() {
                 <Done
                   found={found}
                   onStart={() => {
-                    markOnboarded(found?.url ?? flash.device?.url ?? null)
-                    addAppLog('wifi', `set-up done: ${found?.url ?? 'no screen'}`)
+                    markOnboarded(found?.address ?? null)
+                    addAppLog('wifi', `set-up done: ${found ? `${found.info.own} at ${found.address}` : 'no screen'}`)
                     navigate('home')
                   }}
                 />
@@ -212,13 +158,11 @@ export default function OnboardingPage() {
 function Welcome({
   usb,
   onNew,
-  onExisting,
   onUsb,
 }: {
   /** This phone can send over USB (Android with a USB host). */
   usb: boolean
   onNew: () => void
-  onExisting: () => void
   onUsb: () => void
 }) {
   return (
@@ -226,20 +170,17 @@ function Welcome({
       <div className="onboarding__lead">
         <span className="onboarding__hello">hello!</span>
         <h1 id="onboarding-heading">let’s get your screen talking to your phone</h1>
-        <p className="onboarding__serif">two minutes, one Wi-Fi password :3</p>
+        <p className="onboarding__serif">one minute, one QR code :3</p>
       </div>
-      <SetupScreen label="a new screen" />
+      <JoinCard label="a new screen" />
       <div className="onboarding__tail">
         <p>
-          Your screen gets everything over Wi-Fi. First it joins your home Wi-Fi: the app hands it the details over its own
-          little hotspot. Then you can pick what goes on it.
+          Your screen has its own little Wi-Fi. Your phone joins it, by scanning the QR code on the screen, and sends to it there.
+          Then you can pick what goes on it.
         </p>
         <div className="onboarding__actions">
           <button type="button" className="button" onClick={onNew}>
             Set up my screen
-          </button>
-          <button type="button" className="button button-file" onClick={onExisting}>
-            It’s already on my Wi-Fi
           </button>
           {usb ? (
             <button type="button" className="button button-file" onClick={onUsb}>
@@ -253,68 +194,64 @@ function Welcome({
 }
 
 /**
- * A screen with no Wi-Fi saved: a QR code that joins its hotspot, laid out as the player draws it
- * on its 170 by 320 screen (setup_card.c in firmware/patches/setup-qr-code.patch).
+ * A new screen's join card, laid out as the player draws it on its 170 by 320 screen
+ * (wifi_update_draw_join and wu_join_lines in the website's firmware/main): its own Wi-Fi's name
+ * and password, the QR code that joins it, and "SCAN TO JOIN", over the colour test card.
  */
-function SetupScreen({ label, name }: { label: string; name?: string }) {
-  const ssid = name ?? 'ESPER-XXXXXX'
-  const modules = useMemo(() => setupQrModules(ssid), [ssid])
-  // As on the screen: four pixels a module, four light modules round the code, centred.
-  const size = modules.length
+function JoinCard({ label, name = EXAMPLE.name, password = EXAMPLE.password }: { label: string; name?: string; password?: string }) {
+  const modules = useMemo(() => setupQrModules(name, password), [name, password])
+  const top = 16
   const module = 4
-  const side = module * (size + 8)
-  const top = Math.floor((320 - (14 + 12 + side + 12 + 14 + 6 + 7)) / 2)
+  const side = module * (modules.length + 8)
+  const qrTop = top + 90
   const x0 = Math.floor((170 - side) / 2)
-  const codeTop = top + 14 + 12
   const runs: { x: number; y: number; length: number }[] = []
   modules.forEach((row, y) => {
-    for (let x = 0; x < size; ) {
+    for (let x = 0; x < row.length; ) {
       let length = 0
-      while (x + length < size && row[x + length]) length++
+      while (x + length < row.length && row[x + length]) length++
       if (length) runs.push({ x, y, length })
       x += length || 1
     }
   })
+  const line = (y: number, colour: string, text: string) => (
+    <text x="85" y={y + 13} textAnchor="middle" className="onboarding__setup-text" fill={colour}>
+      {text}
+    </text>
+  )
   return (
     <figure className="onboarding__screen">
       <div className="onboarding__bezel" aria-hidden="true">
-        <svg className="onboarding__setup-card" viewBox="0 0 170 320" shapeRendering="crispEdges">
-          <rect width="170" height="320" fill="#000000" />
-          <text x="85" y={16 + 12} textAnchor="middle" className="onboarding__setup-text">
-            For SetUp
-          </text>
-          <rect x="12" y={16 + 14 + 8} width="146" height="1" fill="#a0a0a0" />
-          <text x="85" y={top + 12} textAnchor="middle" className="onboarding__setup-text">
-            SCAN TO JOIN
-          </text>
-          <rect x={x0} y={codeTop} width={side} height={side} fill="#ffffff" />
+        <div className="onboarding__bars" />
+        <svg className="onboarding__setup-card onboarding__setup-card--over" viewBox="0 0 170 320" shapeRendering="crispEdges">
+          <rect x="0" y="8" width="170" height={top - 8 + 90 + side + 30} fill="#000000" />
+          {line(top, '#a0a0a0', 'JOIN WI-FI')}
+          {line(top + 20, '#ffffff', name)}
+          {line(top + 46, '#a0a0a0', 'PASSWORD')}
+          {line(top + 66, '#ffa500', password)}
+          <rect x={x0} y={qrTop} width={side} height={side} fill="#ffffff" />
           {runs.map((run) => (
             <rect
               key={`${run.x},${run.y}`}
               x={x0 + (run.x + 4) * module}
-              y={codeTop + (run.y + 4) * module}
+              y={qrTop + (run.y + 4) * module}
               width={run.length * module}
               height={module}
               fill="#000000"
             />
           ))}
-          <text x="85" y={codeTop + side + 12 + 12} textAnchor="middle" className="onboarding__setup-text">
-            {ssid}
-          </text>
-          <text x="85" y={codeTop + side + 12 + 14 + 6 + 7} textAnchor="middle" className="onboarding__setup-note">
-            NO PASSWORD
-          </text>
+          {line(qrTop + side + 8, '#a0a0a0', 'SCAN TO JOIN')}
         </svg>
       </div>
       <figcaption>
         <span>{label}</span>
-        <span>{ssid}</span>
+        <span>{name}</span>
       </figcaption>
     </figure>
   )
 }
 
-/** A screen with nothing sent to it and no hotspot on shows colour bars: its test card (firmware test_card.c). */
+/** A screen plugged in: the colour test card (firmware test_card.c). */
 function TestCard({ label, name }: { label: string; name?: string }) {
   return (
     <figure className="onboarding__screen">
@@ -332,7 +269,6 @@ function TestCard({ label, name }: { label: string; name?: string }) {
 function Steps({ step }: { step: Step }) {
   const at = NUMBERED.findIndex((item) => item.step === step)
   const done = step === 'done'
-  if (step === 'existing') return <p className="onboarding__steps-alt">set-up · a screen already on your Wi-Fi</p>
   if (step === 'usb') return <p className="onboarding__steps-alt">set-up · a screen plugged into this phone</p>
   return (
     <ol className="onboarding__steps" aria-label="Set-up steps">
@@ -365,16 +301,16 @@ function Card({ title, onBack, children }: { title: string; onBack?: () => void;
 function Power({ onNext }: { onNext: () => void }) {
   return (
     <div className="onboarding__power">
-      <SetupScreen label="what it shows" />
+      <JoinCard label="what it shows" />
       <div className="onboarding__copy">
         <p>Plug it into USB power: a phone charger or a computer.</p>
         <p>
-          A screen with no Wi-Fi saved opens its own Wi-Fi, called <strong>ESPER-</strong> and six letters and numbers, with no
-          password, and shows a <strong>QR code</strong> that joins it.
+          It opens its own Wi-Fi, called <strong>ESPER-</strong> and six letters and numbers, and shows its name, its{' '}
+          <strong>password</strong> and a <strong>QR code</strong> that joins it.
         </p>
         <p className="helper">
-          Set up before? It joins that Wi-Fi instead, and opens its own again only once it can’t reach it, after about half a minute.
-          A screen with an older player shows colour bars in place of the QR code.
+          The QR code goes once something is sent to it; the name and password are on the card in the box too. A screen with a
+          player from before 1.24.0 has no Wi-Fi of its own: plug it into this phone and send over USB once.
         </p>
         <div className="onboarding__actions">
           <button type="button" className="button" onClick={onNext}>
@@ -386,22 +322,26 @@ function Power({ onNext }: { onNext: () => void }) {
   )
 }
 
-type Setup = ReturnType<typeof useSetup>
-
 const SCAN_EVERY_MS = 3000
-/** After this long with no hotspot found, say what to try. */
+/** After this long with no screen found, say what to try. */
 const TIPS_AFTER_MS = 15000
 
-/** Finds the screen's hotspot and gets this phone onto it, then asks the screen GET /status. */
-function HotspotStep({ setup }: { setup: Setup }) {
+/**
+ * Gets this phone onto the screen's own Wi-Fi, then connects to the screen there (GET /info at
+ * 192.168.4.1). On Android 10 and newer the app joins it itself, with the password typed here;
+ * anywhere, the phone's camera can join it from the QR code.
+ */
+function JoinStep({ onConnected }: { onConnected: (screen: ScreenWifi) => void }) {
   const [scan, setScan] = useState<HotspotScan | null>(null)
   const [paused, setPaused] = useState(false)
   const [since] = useState(() => Date.now())
   const [now, setNow] = useState(() => Date.now())
-  const [joining, setJoining] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(null)
+  const [joining, setJoining] = useState(false)
   const [joinProblem, setJoinProblem] = useState<string | null>(null)
-  const [manual, setManual] = useState(!CAN_FIND_HOTSPOTS)
   const inApp = CAN_FIND_HOTSPOTS && canJoinHotspotInApp()
+  const [manual, setManual] = useState(!inApp)
+  const { connecting, error } = useScreenWifi()
 
   // Look every few seconds while on this step, except while waiting on a permission answer.
   useEffect(() => {
@@ -419,40 +359,36 @@ function HotspotStep({ setup }: { setup: Setup }) {
 
   useEffect(() => onScanPermission(() => setPaused(false)), [])
 
-  async function join(ssid: string) {
+  async function connect() {
+    const screen = await connectScreenWifi()
+    if (screen) onConnected(screen)
+  }
+
+  async function join(ssid: string, password: string) {
     setJoinProblem(null)
-    if (!inApp) {
-      setManual(true)
-      void openWifiSettings()
-      return
-    }
-    setJoining(ssid)
-    const outcome = await joinHotspot(ssid)
-    setJoining(null)
+    setJoining(true)
+    const outcome = await joinHotspot(ssid, password)
+    setJoining(false)
     if (!outcome.joined) {
       setJoinProblem(outcome.why)
       return
     }
-    await setup.check()
+    await connect()
   }
 
   const hotspots = scan?.ok ? scan.hotspots : []
   const waited = now - since
   return (
     <div className="onboarding__hotspot">
-      {CAN_FIND_HOTSPOTS ? (
+      {inApp ? (
         <>
-          <p>
-            {inApp
-              ? 'Pick your screen below. Android asks if the app can join it: say yes.'
-              : 'Your phone is looking for the screen’s Wi-Fi. Join it in Wi-Fi settings, then come back.'}
-          </p>
+          <p>Pick your screen below and type the password it shows. Android asks if the app can join it: say yes.</p>
           {scan && !scan.ok ? <ScanProblem scan={scan} onAllow={() => setPaused(false)} /> : null}
           {scan?.ok || !scan ? (
             <div className="onboarding__looking" aria-live="polite">
               {hotspots.length ? null : (
                 <p className="onboarding__radar">
-                  <span className="onboarding__pulse" aria-hidden="true" /> Looking for ESPER-… hotspots
+                  <span className="onboarding__pulse" aria-hidden="true" /> Looking for ESPER-… Wi-Fi
                   {scan?.ok ? ` (${scan.networks} Wi-Fi network${scan.networks === 1 ? '' : 's'} around)` : ''}
                 </p>
               )}
@@ -466,8 +402,13 @@ function HotspotStep({ setup }: { setup: Setup }) {
                           <SignalBars rssi={spot.rssi} /> {signalWords(spot.rssi)} ({spot.rssi} dBm)
                         </span>
                       </div>
-                      <button type="button" className="button button-small" disabled={joining !== null} onClick={() => void join(spot.ssid)}>
-                        {joining === spot.ssid ? 'Joining…' : inApp ? 'Join' : 'Open Wi-Fi settings'}
+                      <button
+                        type="button"
+                        className="button button-small"
+                        disabled={joining || connecting}
+                        onClick={() => setPicked(picked === spot.ssid ? null : spot.ssid)}
+                      >
+                        {picked === spot.ssid ? 'Picked' : 'Pick'}
                       </button>
                     </li>
                   ))}
@@ -475,20 +416,21 @@ function HotspotStep({ setup }: { setup: Setup }) {
               ) : null}
             </div>
           ) : null}
+          {picked ? <PasswordForm ssid={picked} working={joining || connecting} onJoin={(password) => void join(picked, password)} /> : null}
           {joinProblem ? (
             <p className="board-error" role="alert">
-              Couldn’t join it: {joinProblem} Try again, or join it yourself below.
+              Couldn’t join it: {joinProblem} Check the password, or join it with the QR code below.
             </p>
           ) : null}
           {!hotspots.length && waited > TIPS_AFTER_MS ? <NotShowing /> : null}
         </>
       ) : null}
 
-      {manual || !CAN_FIND_HOTSPOTS ? (
+      {manual ? (
         <ol className="onboarding__manual">
           <li>
-            Point your phone’s camera at the QR code on the screen and tap to join <strong>ESPER-…</strong>. Or open {WIFI_SETTINGS} and
-            join it there (no password).{' '}
+            Point your phone’s camera at the QR code on the screen and tap to join <strong>ESPER-…</strong>. Or open {WIFI_SETTINGS},
+            pick it and type the password the screen shows.{' '}
             <button type="button" className="link-button" onClick={() => void openWifiSettings()}>
               {ON_IOS ? 'Open Settings' : 'Open Wi-Fi settings'}
             </button>
@@ -497,11 +439,11 @@ function HotspotStep({ setup }: { setup: Setup }) {
             It has no internet; that’s expected.
             {ON_ANDROID ? ' If Android asks whether to stay connected, choose to stay.' : ''}
           </li>
-          <li>Come back here.</li>
+          <li>Come back here and tap the button below.</li>
         </ol>
       ) : (
         <p className="helper">
-          Or join it yourself:{' '}
+          Or join it with your camera and the QR code:{' '}
           <button type="button" className="link-button" onClick={() => setManual(true)}>
             show how
           </button>
@@ -509,21 +451,51 @@ function HotspotStep({ setup }: { setup: Setup }) {
       )}
 
       <div className="onboarding__actions">
-        <button type="button" className={manual ? 'button' : 'button button-file'} onClick={() => void setup.check()} disabled={setup.checking}>
-          {setup.checking ? 'Asking the screen…' : 'I’m on its Wi-Fi'}
+        <button type="button" className={manual ? 'button' : 'button button-file'} onClick={() => void connect()} disabled={connecting || joining}>
+          {connecting ? 'Finding your screen…' : 'I’m on its Wi-Fi'}
         </button>
       </div>
-      {setup.statusError ? (
+      {error && !connecting ? (
         <p className="board-error" role="alert">
-          The screen didn’t answer at 192.168.4.1 ({setup.statusError}). Is this phone on its ESPER Wi-Fi?
-        </p>
-      ) : null}
-      {setup.status && !setup.status.setup ? (
-        <p className="board-error" role="alert">
-          {setup.status.hotspot} isn’t in set-up mode{setup.status.url ? `: it’s already on Wi-Fi at ${setup.status.url}` : ''}.
+          {error}
         </p>
       ) : null}
     </div>
+  )
+}
+
+/** The screen's password, as it shows it under its name: 12 digits. */
+function PasswordForm({ ssid, working, onJoin }: { ssid: string; working: boolean; onJoin: (password: string) => void }) {
+  const [password, setPassword] = useState('')
+  const id = useId()
+  const ok = password.length >= 8 && password.length <= 63
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (ok && !working) onJoin(password)
+  }
+
+  return (
+    <form className="onboarding__network setup" onSubmit={submit}>
+      <label htmlFor={id}>Password for {ssid}</label>
+      <input
+        id={id}
+        value={password}
+        onChange={(event) => setPassword(event.target.value.trim())}
+        inputMode="numeric"
+        maxLength={63}
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+      />
+      <p className="helper">It’s on the screen under its name, and on the card in the box. The app doesn’t keep it.</p>
+      <div className="onboarding__actions">
+        <button type="submit" className="button" disabled={!ok || working}>
+          {working ? `Joining ${ssid}…` : `Join ${ssid}`}
+        </button>
+      </div>
+    </form>
   )
 }
 
@@ -556,7 +528,7 @@ function ScanProblem({ scan, onAllow }: { scan: Extract<HotspotScan, { ok: false
     return (
       <p className="onboarding__note">
         This version of Android only lists Wi-Fi networks while Location is on. Turn it on in quick settings for a moment, or join the
-        screen’s Wi-Fi yourself.
+        screen’s Wi-Fi with the QR code.
       </p>
     )
   }
@@ -570,7 +542,7 @@ function NotShowing() {
         <strong>Not showing up?</strong>
       </p>
       <ul>
-        <li>Check the screen shows a QR code. If it shows something else, it has Wi-Fi saved: wait half a minute, or set it up fresh.</li>
+        <li>Check the screen is on and shows its Wi-Fi’s name and password.</li>
         <li>Bring the phone right next to it. The screen’s antenna is tiny.</li>
         <li>Unplug the screen and plug it back in, then wait ten seconds.</li>
       </ul>
@@ -590,329 +562,10 @@ function SignalBars({ rssi }: { rssi: number }) {
   )
 }
 
-const OTHER = '\u0000other'
-
-/** The screen's own list of networks (GET /scan), and the details sent with POST /wifi. */
-function NetworkStep({ setup, hotspot }: { setup: Setup; hotspot: string }) {
-  const [network, setNetwork] = useState('')
-  const [other, setOther] = useState('')
-  const [password, setPassword] = useState('')
-  const [reveal, setReveal] = useState(false)
-  const passwordId = useId()
-  const { scan, join } = setup
-  const networks = scan.phase === 'done' ? scan.networks : []
-  const ssid = network === OTHER || (scan.phase === 'done' && !networks.length) ? other.trim() : network
-  const working = join.phase === 'sending' || join.phase === 'joining'
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (ssid && !working) void setup.joinNetwork(ssid, password)
-  }
-
-  return (
-    <form className="onboarding__network setup" onSubmit={submit}>
-      <p>
-        <strong>{hotspot}</strong> is listening. Pick your home Wi-Fi: the screen needs a <strong>2.4 GHz</strong> network.
-      </p>
-      {scan.phase === 'scanning' || scan.phase === 'idle' ? (
-        <p className="onboarding__radar" aria-live="polite">
-          <span className="onboarding__pulse" aria-hidden="true" /> Your screen is looking for Wi-Fi networks…
-        </p>
-      ) : null}
-      {scan.phase === 'error' ? (
-        <p className="board-error" role="alert">
-          Couldn’t get its list of networks: {scan.message}
-        </p>
-      ) : null}
-      {scan.phase === 'done' ? (
-        networks.length ? (
-          <fieldset className="setup__networks onboarding__networks" disabled={working}>
-            <legend>Wi-Fi your screen can see</legend>
-            {networks.map((net) => (
-              <label key={net.ssid} className="setup__network">
-                <input type="radio" name="onboarding-network" value={net.ssid} checked={network === net.ssid} onChange={() => setNetwork(net.ssid)} />
-                <span className="onboarding__network-name">
-                  {net.ssid} {net.locked ? '' : '(open)'}
-                </span>
-                <span className="onboarding__signal">
-                  <SignalBars rssi={net.rssi} />
-                </span>
-              </label>
-            ))}
-            <label className="setup__network">
-              <input type="radio" name="onboarding-network" value={OTHER} checked={network === OTHER} onChange={() => setNetwork(OTHER)} />
-              <span>Another network…</span>
-            </label>
-          </fieldset>
-        ) : (
-          <p className="helper">Your screen didn’t find any networks. Type the name instead.</p>
-        )
-      ) : null}
-      <div className="onboarding__actions">
-        <button type="button" className="link-button" onClick={() => void setup.findNetworks()} disabled={scan.phase === 'scanning' || working}>
-          look again
-        </button>
-      </div>
-      {network === OTHER || (scan.phase === 'done' && !networks.length) ? (
-        <label>
-          Network name
-          <input value={other} onChange={(event) => setOther(event.target.value)} maxLength={32} autoCapitalize="none" autoCorrect="off" />
-        </label>
-      ) : null}
-      {ssid ? (
-        <>
-          <label htmlFor={passwordId}>Password for {ssid}</label>
-          <input
-            id={passwordId}
-            type={reveal ? 'text' : 'password'}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            maxLength={64}
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-          />
-          <label className="setup__reveal">
-            <input type="checkbox" checked={reveal} onChange={(event) => setReveal(event.target.checked)} /> Show password
-          </label>
-          <p className="helper">It goes straight to your screen, which keeps it. The app doesn’t save it.</p>
-          <div className="onboarding__actions">
-            <button type="submit" className="button" disabled={working}>
-              {working ? `Joining ${ssid}…` : `Join ${ssid}`}
-            </button>
-          </div>
-        </>
-      ) : null}
-      {join.phase === 'joining' ? (
-        <p aria-live="polite" className="helper">
-          {join.waiting
-            ? 'Waiting for the screen: it moves to your Wi-Fi’s channel while it joins. If this doesn’t change, rejoin its ESPER Wi-Fi.'
-            : `Your screen is joining ${join.ssid}…`}
-        </p>
-      ) : null}
-      {join.phase === 'failed' ? (
-        <div aria-live="assertive">
-          <p className="board-error" role="alert">
-            {problemWords(join.problem, join.ssid)}
-          </p>
-          <p className="helper">Its hotspot is still on: fix it and join again.</p>
-        </div>
-      ) : null}
-      {join.phase === 'error' ? (
-        <p className="board-error" role="alert">
-          {join.message}
-        </p>
-      ) : null}
-    </form>
-  )
-}
-
-const FIND_EVERY_MS = 2500
-const FIND_FOR_MS = 90000
-
-/** Back on the home Wi-Fi: lets go of the hotspot and asks the screen GET /info at its new address. */
-function BackStep({
-  ssid,
-  url,
-  localUrl,
-  onFound,
-  onTypeIt,
-}: {
-  ssid: string
-  url: string
-  localUrl: string | null
-  onFound: (url: string, localUrl: string | null, info: ScreenInfo) => void
-  onTypeIt: () => void
-}) {
-  const [tries, setTries] = useState(0)
-  const [lastProblem, setLastProblem] = useState<string | null>(null)
-  const [gaveUp, setGaveUp] = useState(false)
-  const [round, setRound] = useState(0)
-  const inApp = CAN_FIND_HOTSPOTS && canJoinHotspotInApp()
-  const found = useRef(onFound)
-  useEffect(() => {
-    found.current = onFound
-  })
-
-  useEffect(() => {
-    // The app joined the hotspot itself: letting go of it puts the phone back on its own Wi-Fi.
-    if (inApp) leaveHotspot()
-  }, [inApp])
-
-  useEffect(() => {
-    let stopped = false
-    const started = Date.now()
-    const attempt = async () => {
-      for (const address of [url, localUrl].filter((value): value is string => Boolean(value))) {
-        try {
-          const screen = await flashDriver().findScreen(address, SCREEN, 4000)
-          if (stopped) return
-          addAppLog('wifi', `found the screen on ${ssid} at ${address}: ${screen.info?.firmware ?? '?'} ${screen.info?.version ?? '?'}`)
-          found.current(url, screen.localUrl ?? localUrl, screen.info ?? {})
-          return
-        } catch (error) {
-          if (stopped) return
-          setLastProblem(error instanceof Error ? error.message : String(error))
-        }
-      }
-      setTries((n) => n + 1)
-      if (Date.now() - started > FIND_FOR_MS) setGaveUp(true)
-      else setTimeout(() => void (stopped ? null : attempt()), FIND_EVERY_MS)
-    }
-    void attempt()
-    return () => {
-      stopped = true
-    }
-  }, [url, localUrl, ssid, round])
-
-  return (
-    <div className="onboarding__back-step">
-      <p>
-        Your screen is on <strong>{ssid}</strong> at <code>{url}</code>. Its own Wi-Fi switches off by itself in a minute and a half.
-      </p>
-      {inApp ? (
-        <p>This phone is going back to its usual Wi-Fi by itself.</p>
-      ) : (
-        <p>
-          Now put this phone back on <strong>{ssid}</strong>.{' '}
-          <button type="button" className="link-button" onClick={() => void openWifiSettings()}>
-            {ON_IOS ? 'Open Settings' : 'Open Wi-Fi settings'}
-          </button>
-        </p>
-      )}
-      {gaveUp ? (
-        <div className="onboarding__note" role="alert">
-          <p>
-            <strong>Can’t reach it yet.</strong> {lastProblem ? `(${lastProblem})` : ''}
-          </p>
-          <ul>
-            <li>Is this phone on {ssid}, and not its guest network?</li>
-            <li>Some routers keep Wi-Fi devices apart (“AP isolation”): it needs to be off.</li>
-          </ul>
-          <div className="onboarding__actions">
-            <button
-              type="button"
-              className="button button-small"
-              onClick={() => {
-                setGaveUp(false)
-                setRound((n) => n + 1)
-              }}
-            >
-              Try again
-            </button>
-            <button type="button" className="button button-file button-small" onClick={onTypeIt}>
-              Find it another way
-            </button>
-          </div>
-        </div>
-      ) : (
-        <p className="onboarding__radar" aria-live="polite">
-          <span className="onboarding__pulse" aria-hidden="true" /> Looking for it on {ssid}
-          {tries ? ` (try ${tries + 1})` : ''}…
-        </p>
-      )}
-    </div>
-  )
-}
-
-/** A screen already on the Wi-Fi: Bonjour, or its name or address, checked with GET /info. */
-function ExistingStep({ flash, onUse }: { flash: ReturnType<typeof useFlash>; onUse: (url: string, info: ScreenInfo) => void }) {
-  const discovery = useDiscovery(true)
-  const [found, setFound] = useState<{ url: string; info: ScreenInfo } | null>(null)
-  const [input, setInput] = useState('')
-  const [checking, setChecking] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-  const inputId = useId()
-  const helperId = useId()
-  const working = flashBusy(flash.state) || checking
-
-  function choose(url: string, localUrl: string | null, info: ScreenInfo = {}) {
-    flash.useScreen(url, localUrl)
-    setFound({ url, info })
-    setProblem(null)
-  }
-
-  async function check(event: FormEvent) {
-    event.preventDefault()
-    const url = screenAddress(input)
-    if (!url) {
-      setProblem(FLASH_COPY.connectBad)
-      return
-    }
-    setChecking(true)
-    setProblem(null)
-    try {
-      const screen = await flashDriver().findScreen(url, SCREEN)
-      choose(screen.url, screen.localUrl, screen.info ?? {})
-    } catch (error) {
-      setProblem(error instanceof WifiError && error.problem === 'other-screen' ? FLASH_COPY.connectOther : FLASH_COPY.connectUnreachable)
-    } finally {
-      setChecking(false)
-    }
-  }
-
-  return (
-    <div className="onboarding__existing">
-      <p>Your phone needs to be on the same Wi-Fi as the screen.</p>
-      <DiscoveryPanel
-        status={discovery.status}
-        problem={discovery.problem}
-        screens={discovery.screens}
-        ignored={discovery.ignored}
-        knownUrl={found?.url ?? null}
-        onSearch={() => void discovery.start()}
-        onStop={() => void discovery.stop()}
-        onUse={choose}
-      />
-      <form className="flash__connect" onSubmit={(event) => void check(event)}>
-        <label htmlFor={inputId}>{FLASH_COPY.connectHeading}</label>
-        <p id={helperId} className="helper">
-          Or enter its name or address, like ESPER-49F5C0 or 192.168.0.16.
-        </p>
-        <div className="flash__connect-row">
-          <input
-            id={inputId}
-            aria-describedby={helperId}
-            aria-label={FLASH_COPY.connectLabel}
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            placeholder={FLASH_COPY.connectPlaceholder}
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            disabled={working}
-          />
-          <button type="submit" className="button button-file" disabled={working || !input.trim()}>
-            {FLASH_COPY.connect}
-          </button>
-        </div>
-        {checking ? <p aria-live="polite">{FLASH_COPY.connecting}</p> : null}
-        {problem ? (
-          <p className="board-error" role="alert">
-            {problem}
-          </p>
-        ) : null}
-      </form>
-      {found ? (
-        <>
-          <p className="flash__screen">
-            {FLASH_COPY.sendingTo} <code>{found.url}</code>
-          </p>
-          <div className="onboarding__actions">
-            <button type="button" className="button" onClick={() => onUse(found.url, found.info)}>
-              Use this screen
-            </button>
-          </div>
-        </>
-      ) : null}
-    </div>
-  )
-}
-
 /**
  * A screen plugged into this phone: everything goes over USB from the pages, as on the website.
- * The first USB send installs the player (the kind the screen runs; one with Wi-Fi on for a new
- * board) and then asks for the Wi-Fi, so later sends can go over Wi-Fi.
+ * The first USB send installs the player, which runs its own Wi-Fi; after that the app shows its
+ * name and password, and next time the phone can join it and send over Wi-Fi.
  */
 function UsbStep({ onStart }: { onStart: () => void }) {
   return (
@@ -924,8 +577,8 @@ function UsbStep({ onStart }: { onStart: () => void }) {
       </p>
       <p>
         Then pick something to show and choose <strong>{FLASH_COPY.sendUsb}</strong>. The first time, Android asks whether the
-        app may use the screen. A new screen gets its player that way, and after that it asks for your Wi-Fi, so next time you
-        can send over Wi-Fi.
+        app may use the screen. A new screen gets its player that way; then the app shows its own Wi-Fi’s name and password, so
+        next time you can send over its Wi-Fi.
       </p>
       <div className="onboarding__actions">
         <button type="button" className="button" onClick={onStart}>
@@ -936,28 +589,29 @@ function UsbStep({ onStart }: { onStart: () => void }) {
   )
 }
 
-function Done({ found, onStart }: { found: { url: string; info: ScreenInfo } | null; onStart: () => void }) {
-  const name = found?.info.hostname ?? 'your screen'
+function Done({ found, onStart }: { found: ScreenWifi | null; onStart: () => void }) {
+  const name = found?.info.own ?? 'your screen'
   return (
     <div className="onboarding__done">
       <p className="onboarding__serif">all set :3</p>
       {found ? (
         <dl className="info-table">
           <dt>name</dt>
-          <dd>{name}</dd>
+          <dd>{found.info.own}</dd>
           <dt>address</dt>
-          <dd>{found.url}</dd>
+          <dd>{found.address}</dd>
           <dt>player</dt>
           <dd>
             {found.info.firmware ?? '?'} {found.info.version ?? ''}
           </dd>
-          <dt>screen</dt>
-          <dd>
-            {found.info.screen?.width ?? '?'} × {found.info.screen?.height ?? '?'}
-          </dd>
+          <dt>board</dt>
+          <dd>{found.info.board || '?'}</dd>
         </dl>
       ) : null}
-      <p>Everything you send now goes to {name} over your Wi-Fi.</p>
+      <p>
+        Everything you send now goes to {name} over its own Wi-Fi. Keep this phone on it while you use the screen; to run several
+        screens together, see the Boards page.
+      </p>
       <div className="onboarding__actions">
         <button type="button" className="button" onClick={onStart}>
           Start using Kybernetics

@@ -363,12 +363,13 @@ class MainActivity : TauriActivity() {
     }
 
     /**
-     * Joins a screen's hotspot from the app. Android 10 and newer ask the person first ("connect
-     * to ESPER-…?"); the answer comes as an "hotspot" event with state "joined" or "failed".
-     * Older Android can't: join it in Wi-Fi settings instead.
+     * Joins a screen's own Wi-Fi from the app, with its password (on the screen and the card in the
+     * box; player 1.24.0 and newer). Android 10 and newer ask the person first ("connect to
+     * ESPER-…?"); the answer comes as an "hotspot" event with state "joined" or "failed". Older
+     * Android can't: join it in Wi-Fi settings instead.
      */
     @JavascriptInterface
-    fun joinHotspot(ssid: String): String = try {
+    fun joinHotspot(ssid: String, password: String): String = try {
       if (Build.VERSION.SDK_INT < 29) {
         JSONObject().put("ok", false).put("problem", "old-android")
           .put("detail", "Android ${Build.VERSION.RELEASE} can't join it from the app: use Wi-Fi settings").toString()
@@ -379,7 +380,9 @@ class MainActivity : TauriActivity() {
         val request = NetworkRequest.Builder()
           .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
           .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-          .setNetworkSpecifier(WifiNetworkSpecifier.Builder().setSsid(ssid).build())
+          .setNetworkSpecifier(
+            WifiNetworkSpecifier.Builder().setSsid(ssid).apply { if (password.isNotEmpty()) setWpa2Passphrase(password) }.build(),
+          )
           .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
           override fun onAvailable(network: Network) {
@@ -410,7 +413,6 @@ class MainActivity : TauriActivity() {
               boundNetwork = null
               wifiNetwork?.let { if (bindWanted) bind(it) }
             }
-            // The screen turns its hotspot off once it is on the home Wi-Fi.
             event("hotspot", "$ssid went away", "info", "lost")
           }
         }

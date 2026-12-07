@@ -51,10 +51,10 @@ export function signalWords(rssi: number): string {
 export type JoinOutcome = { joined: true } | { joined: false; why: string }
 
 /**
- * Asks Android to join the hotspot. It shows its own "connect to ESPER-…?" sheet; this waits for
- * the answer (up to 75 s: Android gives up on its own after 60).
+ * Asks Android to join the screen's own Wi-Fi with its password. It shows its own "connect to
+ * ESPER-…?" sheet; this waits for the answer (up to 75 s: Android gives up on its own after 60).
  */
-export function joinHotspot(ssid: string): Promise<JoinOutcome> {
+export function joinHotspot(ssid: string, password: string): Promise<JoinOutcome> {
   return new Promise((resolve) => {
     let settled = false
     const finish = (outcome: JoinOutcome) => {
@@ -70,17 +70,11 @@ export function joinHotspot(ssid: string): Promise<JoinOutcome> {
       if (event.state === 'failed') finish({ joined: false, why: event.text })
     })
     const timer = setTimeout(() => finish({ joined: false, why: 'Android didn’t answer in time.' }), 75000)
-    const asked = callAndroid((bridge) => bridge.joinHotspot(ssid))
+    const asked = callAndroid((bridge) => bridge.joinHotspot(ssid, password))
     if (!asked) finish({ joined: false, why: 'Only the Android app can join it itself.' })
     else if (!asked.ok) finish({ joined: false, why: asked.detail ?? 'Android said no.' })
     else addAppLog('wifi', `asked Android to join ${ssid}`)
   })
-}
-
-/** Lets go of the hotspot, so the phone goes back to its usual Wi-Fi. */
-export function leaveHotspot() {
-  const left = callAndroid((bridge) => bridge.leaveHotspot())
-  if (left) addAppLog('wifi', `hotspot: ${left.detail ?? (left.ok ? 'left' : 'couldn’t leave')}`)
 }
 
 /** Waits for the "Nearby devices" (or location) answer after findHotspots asked for it. */

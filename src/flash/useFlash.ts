@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { readBoard, saveBoard, type BoardId } from '../boards.ts'
 import { wifiEnabled } from '../features.ts'
 import type { Size } from '../crop.ts'
 import { flashLayout, partition } from '../flashLayout.ts'
-import { problemFor, type FlashProblem } from './copy.ts'
+import { problemFor, problemMessage, type FlashProblem } from './copy.ts'
 import { prepareDeviceAsset, type FlashSource } from './deviceAsset.ts'
 import { deviceFromUrls, readKnownDevice, saveKnownDevice, type KnownDevice } from './deviceStore.ts'
-import { loadFirmware, type Firmware, type PlayerKind } from './firmware.ts'
+import { loadFirmware } from './firmware.ts'
 import { packMediaImage, readMediaHeader } from './mediaImage.ts'
 import { readOnScreen, reconcileOnScreen, saveOnScreen, type OnScreen } from './onScreen.ts'
 import { LineBuffer, MAX_LOG_LINES, reportedPicture, type Expected, type LogLine } from './serialLog.ts'
-import { readPlayerKind } from './playerKind.ts'
 import { choosePort, hasWebSerial, ImprovLink, writeOverUsb, type LinkOptions } from './usb.ts'
 import { findScreen, openScreenWindow, readLog, screenAddress, sendInPage, sendOverWifi, WifiError } from './wifi.ts'
+import { currentScreenWifi, parseOwnWifi, useScreenWifi, type OwnWifi, type ScreenWifi } from './screenWifi.ts'
 import { Hub, hubReady, type HubPort } from '../link/hub.ts'
 import { updateLinkedBoard } from '../link/linked.ts'
 import type { LinkedBoard } from '../link/hubLines.ts'
@@ -31,21 +31,15 @@ export type FlashState =
   | { phase: 'restarting' }
   | { phase: 'wifi-setup'; failed: boolean }
   | { phase: 'joining' }
-  /**
-   * `linked`: this board over USB after that many linked boards by radio. `usbOnly`: it runs the
-   * website's player, which has no Wi-Fi, so it changes over USB (the app has both players).
-   */
-  | { phase: 'done'; route: FlashRoute; wifi: boolean; linked?: number; usbOnly?: boolean }
+  /** `linked`: this board over USB after that many linked boards by radio. */
+  | { phase: 'done'; route: FlashRoute; wifi: boolean; linked?: number }
   | { phase: 'error'; route: FlashRoute; problem: FlashProblem; detail?: string }
 
 /** The pieces that talk to the outside world, swappable in tests. */
 export type FlashDriver = {
   hasWebSerial: typeof hasWebSerial
   choosePort: typeof choosePort
-  /** The board's firmware: the website's player, or the same with Wi-Fi on (`kind`). */
-  loadFirmware: (board: BoardId, kind?: PlayerKind) => Promise<Firmware>
-  /** Which player the screen on `port` runs, from its start-up log (null: it didn't say). */
-  playerKind: (port: SerialPort, onText: (bytes: Uint8Array) => void) => Promise<PlayerKind | null>
+  loadFirmware: typeof loadFirmware
   writeOverUsb: typeof writeOverUsb
   openImprov: (
     port: SerialPort,
@@ -64,8 +58,7 @@ export type FlashDriver = {
 export const browserDriver: FlashDriver = {
   hasWebSerial,
   choosePort,
-  loadFirmware: (board, kind) => loadFirmware(board, fetch, kind),
-  playerKind: (port, onText) => readPlayerKind(port, onText),
+  loadFirmware,
   writeOverUsb,
   openImprov: (port, options) => ImprovLink.open(port, options),
   sendInPage,
@@ -96,6 +89,9 @@ export type ConnectState =
 
 /** Reading the screen's log over Wi-Fi. */
 export type WifiLogState = 'off' | 'on' | 'failed'
+
+/** After a USB install, how long the screen takes to start before it's asked for its Wi-Fi. */
+const ASK_WIFI_AFTER_MS = 4000
 
 /** A device list that closes faster than this was never shown. */
 const NO_LIST_MS = 400
@@ -138,6 +134,16 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
   const running = useRef(false)
   /** Whoever wants each line the board prints as it comes (talking to a hub). */
   const lineListeners = useRef(new Set<(line: string) => void>())
+  /** The screen this page reaches over its own Wi-Fi, if any (screenWifi.ts). */
+  const wifiScreen = useScreenWifi().screen
+
+  /** Hears every line the board plugged in prints, whichever USB connection it comes on. */
+  const onLine = useCallback((listener: (line: string) => void) => {
+    lineListeners.current.add(listener)
+    return () => {
+      lineListeners.current.delete(listener)
+    }
+  }, [])
 
   const addLog = useCallback((source: LogLine['source'], lines: string[]) => {
     if (lines.length) setLog((all) => [...all, ...lines.map((text) => ({ source, text }))].slice(-MAX_LOG_LINES))
@@ -166,6 +172,14 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
     return opened
   }
 
+  // What the screen says over its own Wi-Fi goes in the log too, while no cable is open.
+  useEffect(() => {
+    if (!wifiScreen) return
+    return wifiScreen.onLine((line) => {
+      if (!link.current) addLog('board', [line])
+    })
+  }, [wifiScreen, addLog])
+
   const setOnScreen = useCallback((value: OnScreen | null) => {
     saveOnScreen(value)
     setOnScreenState(value)
@@ -179,10 +193,20 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
     for (let i = log.length - 1; i >= 0 && !asked; i--) {
       if (log[i]!.source === 'board' && /clock: needs the time/.test(log[i]!.text)) asked = log[i]!
     }
-    if (!asked || asked === answeredClock.current || !link.current) return
+    const open = link.current ?? currentScreenWifi()
+    if (!asked || asked === answeredClock.current || !open) return
     answeredClock.current = asked
     const now = new Date()
-    void link.current.sendLine(`time ${now.getTime()} ${-now.getTimezoneOffset()}`).catch(() => {})
+    void open.sendLine(`time ${now.getTime()} ${-now.getTimezoneOffset()}`).catch(() => {})
+  }, [log])
+
+  // Its own Wi-Fi's name and password, which it only says over USB: for the card in the box.
+  const ownWifi = useMemo<OwnWifi | null>(() => {
+    for (let i = log.length - 1; i >= 0; i--) {
+      const found = log[i]!.source === 'board' ? parseOwnWifi(log[i]!.text) : null
+      if (found) return found
+    }
+    return null
   }, [log])
 
   // The screen's own log has the final say: it reports the CRC of the picture it stored.
@@ -295,13 +319,7 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
    * linked boards got it by radio first.
    */
   async function sendOverUsb(given: SerialPort | null = null, linked = 0) {
-    const done = (wifi: boolean, usbOnly = false): FlashState => ({
-      phase: 'done',
-      route: 'usb',
-      wifi,
-      ...(linked ? { linked } : {}),
-      ...(usbOnly ? { usbOnly } : {}),
-    })
+    const done = (wifi: boolean): FlashState => ({ phase: 'done', route: 'usb', wifi, ...(linked ? { linked } : {}) })
     const driver = activeDriver
     if (!driver.hasWebSerial()) {
       setState({ phase: 'error', route: 'usb', problem: 'no-serial' })
@@ -334,9 +352,7 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
     setLog([])
     let written = false
     try {
-      // With Wi-Fi on, the app has two players: put back the kind the screen runs.
-      const kind = wifiEnabled() ? await playerKind(driver, port) : 'link'
-      const [image, firmware] = await Promise.all([prepareImage(driver), driver.loadFirmware(board, kind)])
+      const [image, firmware] = await Promise.all([prepareImage(driver), driver.loadFirmware(board)])
       const media = partition(flashLayout(), 'media').offset
       setState({ phase: 'sending', route: 'usb', fraction: 0 })
       const esptool = new LineBuffer()
@@ -351,9 +367,11 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
       setState({ phase: 'restarting' })
       // Restarts the screen out of the flasher and reads its boot log from the first line.
       const open = await openLink(driver, port, true)
-      if (!wifiEnabled() || kind === 'link') {
+      if (!wifiEnabled()) {
         // Nothing to set up: the screen shows it as soon as it starts, and its log keeps coming.
-        setState(done(false, wifiEnabled()))
+        // Once it's up, ask for its own Wi-Fi's name and password, for the card in the box.
+        setState(done(false))
+        setTimeout(() => void open.sendLine('wifi?').catch(() => {}), ASK_WIFI_AFTER_MS)
         return
       }
       const urls = await open.waitForPlayer()
@@ -371,13 +389,38 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
   }
 
   /**
-   * Which player the screen runs, read from its start-up log (it restarts), with those lines in
-   * the log. One that doesn't say (new, or other firmware) gets the player with Wi-Fi on.
+   * Just the firmware, over USB: what the screen shows stays. Uses the board connected already, or
+   * opens a device list (so it runs straight from a click). `forBoard` is the board when the page
+   * knows it for sure (the board said so); otherwise the one picked. False when no board was picked;
+   * throws what went wrong otherwise.
    */
-  async function playerKind(driver: FlashDriver, port: SerialPort): Promise<PlayerKind> {
-    const lines = new LineBuffer()
-    const kind = await driver.playerKind(port, (bytes) => addLog('board', lines.push(bytes))).catch(() => null)
-    return kind ?? 'wifi'
+  async function updateOverUsb(onProgress: (fraction: number) => void, forBoard?: BoardId | null): Promise<boolean> {
+    const driver = activeDriver
+    const target = forBoard ?? board
+    if (!driver.hasWebSerial()) throw new Error(problemMessage('no-serial'))
+    if (!target) throw new Error(problemMessage('no-board'))
+    if (running.current) throw new Error('Something else is being sent to your screen. Try again when it’s done.')
+    running.current = true
+    try {
+      const port = linkPort.current ?? (await driver.choosePort())
+      if (!port) return false
+      stopWifiLog()
+      await closeLink()
+      setLog([])
+      const firmware = await driver.loadFirmware(target)
+      const esptool = new LineBuffer()
+      await driver.writeOverUsb(
+        port,
+        { chipFamily: firmware.chipFamily, parts: firmware.parts },
+        onProgress,
+        (text) => addLog('esptool', esptool.push(text)),
+      )
+      // Restarts it on the new firmware and keeps its log coming.
+      await openLink(driver, port, true)
+      return true
+    } finally {
+      running.current = false
+    }
   }
 
   /** Shows the screen's serial output without installing anything. */
@@ -404,10 +447,13 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
     await link.current?.restart().catch(() => {})
   }
 
-  /** The board plugged in, as a hub for the boards it added, over the open USB link; null without one. */
+  /**
+   * The board plugged in, as a hub for the boards it added, over the open USB link, or else the
+   * screen connected over its own Wi-Fi; null without either.
+   */
   function hubPort(): HubPort | null {
     const open = link.current
-    if (!open) return null
+    if (!open) return currentScreenWifi()?.port() ?? null
     return {
       sendLine: (text) => open.sendLine(text),
       sendBytes: (bytes) => (open.sendBytes ? open.sendBytes(bytes) : Promise.reject(new Error('This link sends text only.'))),
@@ -424,7 +470,7 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
    * no board to open (the list was closed).
    */
   async function ensureLink(): Promise<boolean> {
-    if (link.current) return true
+    if (link.current || currentScreenWifi()) return true
     const driver = activeDriver
     if (!driver.hasWebSerial()) return false
     const port = await driver.choosePort()
@@ -451,7 +497,7 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
    */
   async function sendThroughHub(to: LinkedBoard[], last = true): Promise<boolean> {
     const driver = activeDriver
-    if (!driver.hasWebSerial()) {
+    if (!driver.hasWebSerial() && !currentScreenWifi()) {
       setState({ phase: 'error', route: 'link', problem: 'no-serial' })
       return false
     }
@@ -479,15 +525,30 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
     }
   }
 
-  /** Sends one of the player's commands over the open USB link. False when there isn't one. */
+  /** Sends one of the player's commands over the open USB link or Wi-Fi. False when there's neither. */
   async function sendLine(text: string): Promise<boolean> {
-    const open = link.current
+    const open = link.current ?? currentScreenWifi()
     if (!open) return false
     try {
       await open.sendLine(text)
       return true
     } catch {
       return false
+    }
+  }
+
+  /** To the screen connected over its own Wi-Fi (screenWifi.ts): what the phone does. */
+  async function sendOverScreenWifi(to: ScreenWifi) {
+    const driver = activeDriver
+    setState({ phase: 'preparing', route: 'wifi' })
+    try {
+      const image = await prepareImage(driver)
+      setState({ phase: 'sending', route: 'wifi', fraction: 0 })
+      await to.sendMedia(image, (fraction) => setState({ phase: 'sending', route: 'wifi', fraction }))
+      markSent()
+      setState({ phase: 'done', route: 'wifi', wifi: true })
+    } catch (error) {
+      fail('wifi', error)
     }
   }
 
@@ -546,6 +607,11 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
   }
 
   function startWifi() {
+    const over = currentScreenWifi()
+    if (over) {
+      run(() => sendOverScreenWifi(over))
+      return
+    }
     if (!wifiEnabled()) return
     const known = readKnownDevice()
     if (known) run(() => sendWirelessly(known))
@@ -563,7 +629,10 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
   function startLinked(to: LinkedBoard[], self = false) {
     if (!to.length) return
     run(async () => {
-      if ((await sendThroughHub(to, !self)) && self) await sendOverUsb(linkPort.current, to.length)
+      const over = link.current ? null : currentScreenWifi()
+      if (!(await sendThroughHub(to, !self)) || !self) return
+      if (over) await sendOverScreenWifi(over)
+      else await sendOverUsb(linkPort.current, to.length)
     })
   }
 
@@ -632,6 +701,8 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
 
   return {
     state,
+    /** The screen's own Wi-Fi's name and password, once it said them over USB. */
+    ownWifi,
     device,
     board,
     chooseBoard,
@@ -655,6 +726,9 @@ export function useFlash({ screen, budget, source, identity, brightness }: Optio
     /** The same, opening the USB link first if need be (so: from a click). */
     connectPort: async () => ((await ensureLink()) ? hubPort() : null),
     startScreenPage,
+    /** Just the firmware over USB; see updateOverUsb. */
+    updateOverUsb,
+    onLine,
     dismiss,
     submitWifi,
     skipWifi,

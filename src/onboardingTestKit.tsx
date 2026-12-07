@@ -1,13 +1,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { vi } from 'vitest'
 import App from './App.tsx'
-import type { SetupDriver, SetupStatus } from './flash/setup.ts'
-import { browserDriver, type FlashDriver } from './flash/useFlash.ts'
+import { ScreenRequestError, type ScreenRequest, type ScreenResponse } from './native/http.ts'
 
 /** What onboarding.test.tsx and onboardingAndroid.test.tsx share: mounting, clicking, typing, fakes. */
-
-export const INFO = { firmware: 'ESPER player', version: '1.23.0', hostname: 'esper-118ac0', screen: { width: 170, height: 320 }, capacity: 2293760 }
 
 let root: Root | null = null
 export const calls: Record<string, unknown[][]> = {}
@@ -83,47 +79,44 @@ export async function submit(form: Element | null) {
   await settle()
 }
 
-const STATUS: SetupStatus = {
-  setup: true,
-  hotspot: 'ESPER-118AC0',
-  state: 'idle',
-  ssid: '',
-  problem: '',
-  url: '',
-  local: 'http://esper-118ac0.local/',
+/** What a screen with player 1.24.0 says about itself (GET /info), on its own Wi-Fi. */
+export const OWN_INFO = {
+  firmware: 'ESPER player',
+  version: '1.24.0',
+  board: 'devkit-30',
+  hostname: 'esper-118ac0',
+  own: 'ESPER-118AC0',
+  network: 'none',
+  networkName: '',
+  address: '',
+  screen: { width: 170, height: 320 },
+  capacity: 2293760,
 }
 
-/** The screen on its hotspot: answers /status, lists two networks, then reports the join going as `states` say. */
-export function fakeSetup(states: Array<Partial<SetupStatus>>): SetupDriver {
-  let at = 0
-  return {
-    setupStatus: async (base) => {
-      record('status', base)
-      const next = calls.join ? states[Math.min(at++, states.length - 1)]! : {}
-      return { ...STATUS, ...next }
-    },
-    scanNetworks: async (base) => {
-      record('scan', base)
-      return [
-        { ssid: 'HomeWiFi', rssi: -48, locked: true },
-        { ssid: 'CoffeeShop', rssi: -79, locked: false },
-      ]
-    },
-    sendWifiDetails: async (base, ssid, password) => {
-      record('join', base, ssid, password)
-    },
-  }
+/**
+ * The screen at the far end of the app's requests (src/native/http.ts screenRequest), for tests:
+ * GET /info answers with `info`, or `status` when that isn't 200; `info` null: nothing answers.
+ */
+export const screenAt: { info: Record<string, unknown> | null; status: number } = { info: OWN_INFO, status: 200 }
+
+export function resetScreen() {
+  screenAt.info = OWN_INFO
+  screenAt.status = 200
 }
 
-/** The screen on the home Wi-Fi: GET /info answers after `missesFirst` misses. */
-export function fakeFlash(missesFirst = 0): FlashDriver {
-  let misses = missesFirst
+export async function answerScreen(request: ScreenRequest): Promise<ScreenResponse> {
+  const url = new URL(request.url)
+  record('screen', request.method ?? 'GET', url.origin + url.pathname)
+  if (!screenAt.info) throw new ScreenRequestError('timeout', 'timed out', 8000)
+  const found = url.pathname === '/info'
   return {
-    ...browserDriver,
-    findScreen: vi.fn(async (url: string) => {
-      record('findScreen', url)
-      if (misses-- > 0) throw new Error('no answer yet')
-      return { url, localUrl: 'http://esper-118ac0.local/', info: INFO }
-    }),
+    status: found ? screenAt.status : 404,
+    statusText: '',
+    headers: [],
+    body: found ? JSON.stringify(screenAt.info) : '',
+    elapsedMs: 5,
+    bytesSent: 0,
+    bytesReceived: 0,
+    resolved: null,
   }
 }

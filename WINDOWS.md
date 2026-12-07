@@ -8,7 +8,7 @@ done on 6 December 2026.
 
 | App | Repo | State |
 | --- | --- | --- |
-| Android | this one | **0.2.0** released (Releases page, and `builds/`), SHA-256 `da79b8e3…2b25`. Tested on the Mac in an Android 16 emulator; **it can't reach any screen on Android 17** (below). **0.2.1** fixes that. **0.3.0** (7 Dec) drops the mock screen and the emulator autotest, shows set-up before anything else, and finds and joins the screen's hotspot from inside the app; it builds here and passes the unit tests, and the screen's side was tested live on the C3 over USB, but it hasn't been on a phone yet. **0.4.0** (7 Dec) has all of the website's pages (Home, Shots, Bottle, Boards and Proximity), and sends players over the phone's USB when Wi-Fi can't, keeping the kind the screen runs; it builds here and passes the unit tests, and reading which player a screen runs was tried live on the C3 from this PC, but it hasn't been on a phone yet. **0.4.1** (7 Dec) adds the plug at the top of every page that opens set-up again, and the QR code the screen shows to join its hotspot (the Wi-Fi players, rebuilt with `firmware/patches/setup-qr-code.patch`). None of 0.2.1 to 0.4.1 is released: that needs the signing key on this PC (part 1). |
+| Android | this one | **0.2.0** released (Releases page, and `builds/`), SHA-256 `da79b8e3…2b25`. Tested on the Mac in an Android 16 emulator; **it can't reach any screen on Android 17** (below). **0.2.1** fixes that. **0.3.0** (7 Dec) drops the mock screen and the emulator autotest, shows set-up before anything else, and finds and joins the screen's hotspot from inside the app; it builds here and passes the unit tests, and the screen's side was tested live on the C3 over USB, but it hasn't been on a phone yet. **0.4.0** (7 Dec) has all of the website's pages (Home, Shots, Bottle, Boards and Proximity), and sends players over the phone's USB when Wi-Fi can't, keeping the kind the screen runs; it builds here and passes the unit tests, and reading which player a screen runs was tried live on the C3 from this PC, but it hasn't been on a phone yet. **0.4.1** (7 Dec) adds the plug at the top of every page that opens set-up again, and the QR code the screen shows to join its hotspot (the Wi-Fi players, rebuilt with `firmware/patches/setup-qr-code.patch`). **0.4.2** (7 Dec) follows the website's main (`f4d7bfe`): its own signed 1.24.0 players instead of the app's Wi-Fi build, each screen's own Wi-Fi with a password and the QR code on its join card, signed updates over Wi-Fi (the Update page), and set-up that only joins the phone to the screen's own Wi-Fi (putting screens on another network is on Boards); it builds here and passes the unit tests, but hasn't been on a phone or a screen yet. None of 0.2.1 to 0.4.2 is released: that needs the signing key on this PC (part 1). |
 | iPhone | [`kybernetics-ios`](https://github.com/0xMeePok/kybernetics-ios) | All code and the Xcode project are done. **Never built yet**: Xcode only runs on a Mac, so it builds and runs in the iPhone Simulator on GitHub's Macs (Actions; its TESTING.md parts 6 and 7). The repo is public, so those runs are free, but on 6 Dec GitHub wouldn't start them: the account was locked over a billing issue (part 5). |
 | macOS | [`esper-magician-macos`](https://github.com/0xMeePok/esper-magician-macos) | Not continued: the iPhone app is wanted instead. The half-done port stays on its branch `kybernetics-port`. |
 
@@ -20,11 +20,13 @@ times out while the internet still works. 0.2.0 doesn't ask for it. 0.2.1 declar
 
 Still open:
 
-- The test screen on this PC is an ESP32-C3 Super Mini on `COM3` (`ESPER-118AC0`), running the
-  Wi-Fi player from `firmware/`. The older screen (`esper-49f5c0`, player 1.4.0) wasn't
-  reachable on 5 Dec.
-- Not decided yet: renaming this repo to `kybernetics-android`, and a player built with Wi-Fi on
-  (a branch and pull request in the website repo; its `main` deploys to Vercel on every push).
+- The test screen on this PC is an ESP32-C3 Super Mini on `COM3` (`ESPER-118AC0`). On 7 Dec it
+  still ran the app's old patched Wi-Fi player (1.23.0 with an open set-up hotspot); it needs the
+  website's 1.24.0, installed over USB, before set-up can be tested on it. The older screen
+  (`esper-49f5c0`, player 1.4.0) wasn't reachable on 5 Dec.
+- The app now ships the website's own signed players (1.24.0) and no Wi-Fi build of its own; the
+  `firmware/` folder is gone.
+- Not decided yet: renaming this repo to `kybernetics-android`.
 
 ## 1. The signing key
 
@@ -181,34 +183,22 @@ For everything else (`npm test`, `adb`, `emulator`), open
 Live, with nothing mocked: a real Android phone, the real screen and your real Wi-Fi.
 [TESTING.md](TESTING.md) is the whole checklist. On this PC:
 
-1. Plug the screen into USB (the ESP32-C3 Super Mini shows up as `COM3`). It needs a player from
-   [`firmware/`](firmware/); on the C3 the one there has its radio capped, or phones can't see
-   its hotspot (firmware/README.md).
-2. Start it fresh, as a new screen:
-
-   ```powershell
-   scripts\usb-test.cmd -Fresh
-   ```
-
-   It backs up its settings and picture, wipes them, restarts it, then scans with this PC's own
-   Wi-Fi adapter until the `ESPER-XXXXXX` hotspot shows up, and prints its signal ("its hotspot
-   is on the air: ESPER-118AC0 at -64 dBm on channel 1"). The PC only scans: it never joins the
-   hotspot, because that Wi-Fi is this PC's only way onto the internet.
-3. In a second window, the screen's log, live:
+1. Plug the screen into USB (the ESP32-C3 Super Mini shows up as `COM3`). It needs the
+   website's player 1.24.0 or newer: send to it over USB from the phone once (TESTING.md part 5).
+2. The screen's log, live, in a second window:
 
    ```powershell
    scripts\usb-test.cmd -Watch
    ```
 
-4. On the phone, install the APK from `builds\` and go through set-up (TESTING.md parts 1 to 3),
+   The PC never joins the screen's own Wi-Fi, because this PC's Wi-Fi is its only way onto the
+   internet.
+3. On the phone, install the APK from `builds\` and go through set-up (TESTING.md parts 1 to 3),
    then the rest of the app (part 4).
-5. Again from fresh: `-Fresh` again on the screen, and the plug at the top right of any page in
-   the app. `scripts\usb-test.cmd -Restore <folder>` puts back what `-Fresh` saved.
+4. Again: the plug at the top right of any page in the app.
 
-`scripts\usb-test.cmd -Wifi "penstamp"` runs the screen's side of set-up by itself, from fresh:
-hotspot on the air, then it asks you for the Wi-Fi password, the screen joins over USB (Improv,
-the same joining code the hotspot page runs), and this PC reaches it through the router
-(`GET /info`). It puts the screen back as it was afterwards (`-Keep` doesn't). TESTING.md part 5.
+`scripts\usb-test.cmd -Fresh` and its automatic test were written for the players before 1.24.0
+(an open set-up hotspot, a home Wi-Fi over Improv) and don't know its own Wi-Fi yet.
 
 It needs a Python with esptool 5 and pyserial: ESP-IDF's (`E:\dev\.espressif`) has both, and the
 script finds it.
@@ -218,9 +208,8 @@ script finds it.
 `scripts\setup-emulator.cmd` still makes an emulator phone (`Kybernetics_API_36`, or
 `-Api 37` for Android 17), and `emulator -avd Kybernetics_API_36` in `scripts\dev-shell.cmd`
 starts it. It's only good for looking at the app: it has no Wi-Fi radio of its own, so it can't
-find or join a screen's hotspot, and set-up can't be done in it. It can reach a screen that's
-already on your Wi-Fi through the PC (**It’s already on my Wi-Fi**, then type the screen's
-address). On an Intel or AMD PC it is an x86_64 phone, which the APK includes. An unsigned APK
+find or join a screen's Wi-Fi, and set-up can't be done in it. It can reach a screen that's
+on a shared network through the PC (Boards, then type the screen's address). On an Intel or AMD PC it is an x86_64 phone, which the APK includes. An unsigned APK
 needs a copy signed with the debug key first (part 3).
 
 For screenshots of a phone or the emulator use `adb shell screencap -p /sdcard/s.png` then

@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readPlayerKind } from '../flash/playerKind.ts'
 import { ImprovLink, USB_FILTERS, choosePort } from '../flash/usb.ts'
 import { fromBase64, installWebSerial, toBase64, type UsbDeviceInfo, type UsbEvent } from './webSerial.ts'
 
@@ -157,43 +156,5 @@ describe('navigator.serial from the phone’s USB', () => {
   it('carries any bytes through base64 both ways', () => {
     const bytes = new Uint8Array(70000).map((_, i) => (i * 37) & 0xff)
     expect(fromBase64(toBase64(bytes))).toEqual(bytes)
-  })
-})
-
-describe("which player the screen runs, from its start-up log over the phone's USB", () => {
-  async function kindFrom(lines: string[] | null) {
-    delete (navigator as { serial?: unknown }).serial
-    const usb = fakeUsb()
-    installWebSerial(usb.bridge)
-    const port = await chosen(usb)
-    const heard: string[] = []
-    const kind = readPlayerKind(port, (bytes) => heard.push(new TextDecoder().decode(bytes)), 200)
-    await settle()
-    if (lines) send({ type: 'data', id: C3.id, data: toBase64(new TextEncoder().encode(lines.join('\r\n') + '\r\n')) })
-    const result = await kind
-    // It restarted the screen to read it from the start, then let go of the port.
-    expect(usb.calls).toContainEqual(['signals', { dtr: false, rts: true }])
-    expect(usb.calls.at(-1)).toEqual(['close', C3.id])
-    return { kind: result, heard: heard.join('') }
-  }
-
-  it("knows the website's player by its Wi-Fi being off", async () => {
-    const { kind, heard } = await kindFrom([
-      'I (380) esper: board c3-mini: ESP32-C3 Super Mini, BLK GPIO 5',
-      'I (560) esper: backlight on: showing the test card',
-      'I (561) esper: Wi-Fi off in this build: send pictures over USB',
-    ])
-    expect(kind).toBe('link')
-    expect(heard).toContain('Wi-Fi off in this build')
-  })
-
-  it('knows the player with Wi-Fi on by its Wi-Fi lines', async () => {
-    expect((await kindFrom(['I (561) esper: backlight on: showing the test card', 'I (600) setup: no Wi-Fi saved yet'])).kind).toBe('wifi')
-    expect((await kindFrom(['I (600) network: joining saved Wi-Fi "home"'])).kind).toBe('wifi')
-  })
-
-  it("says nothing for a screen that doesn't say", async () => {
-    expect((await kindFrom(null)).kind).toBeNull()
-    expect((await kindFrom(['rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)', 'invalid header: 0xffffffff'])).kind).toBeNull()
   })
 })

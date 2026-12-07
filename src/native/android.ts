@@ -14,8 +14,8 @@ type Bridge = {
   requestNearbyWifi(): string
   /** The screens' ESPER-… hotspots in the phone's Wi-Fi scan: { hotspots: [{ ssid, rssi, mhz }] } or a problem. */
   findHotspots(): string
-  /** Joins a screen's hotspot from the app (Android 10+); the outcome comes as a "hotspot" event. */
-  joinHotspot(ssid: string): string
+  /** Joins a screen's own Wi-Fi from the app, with its password (Android 10+); the outcome comes as a "hotspot" event. */
+  joinHotspot(ssid: string, password: string): string
   /** Lets go of the hotspot; the phone goes back to its usual Wi-Fi. */
   leaveHotspot(): string
   saveToDownloads(name: string, text: string): string
