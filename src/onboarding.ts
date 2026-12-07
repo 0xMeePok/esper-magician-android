@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react'
 
 /**
  * Whether this app has been through set-up: a screen found on the Wi-Fi, from its hotspot or
- * already there. Until then the app shows only the onboarding (OnboardingPage.tsx); link → setup
- * can send it back there ("Set up a screen from the start").
+ * already there, or one plugged into the phone. Until then the app shows only the onboarding
+ * (OnboardingPage.tsx). After that, the plug at the top of every page opens it again
+ * (openOnboarding), and it can be left from there without finishing (closeOnboarding).
  */
 
 export const ONBOARDED_KEY = 'kybernetics:onboarded'
 /** Where set-up had got to, so leaving the app for Wi-Fi settings doesn't lose it. */
 export const ONBOARDING_PROGRESS_KEY = 'kybernetics:onboarding'
+/** Set-up opened again after it was done; kept, so leaving the app for Wi-Fi settings doesn't end it. */
+export const ONBOARDING_AGAIN_KEY = 'kybernetics:onboarding-again'
 
 export type Onboarded = { at: number; screen: string | null }
 
@@ -40,6 +43,7 @@ export function markOnboarded(screen: string | null, now = Date.now()) {
   try {
     localStorage.setItem(ONBOARDED_KEY, JSON.stringify({ at: now, screen }))
     localStorage.removeItem(ONBOARDING_PROGRESS_KEY)
+    localStorage.removeItem(ONBOARDING_AGAIN_KEY)
   } catch {
     // Storage off: set-up shows again next time the app starts.
   }
@@ -51,17 +55,49 @@ export function resetOnboarding() {
   try {
     localStorage.removeItem(ONBOARDED_KEY)
     localStorage.removeItem(ONBOARDING_PROGRESS_KEY)
+    localStorage.removeItem(ONBOARDING_AGAIN_KEY)
   } catch {
     // Nothing kept anyway.
   }
   changed()
 }
 
-export function needsOnboarding(): boolean {
-  return required && readOnboarded() === null
+/** Set-up again, from its start, keeping what the app already knows until it's finished. */
+export function openOnboarding() {
+  try {
+    localStorage.setItem(ONBOARDING_AGAIN_KEY, '1')
+    localStorage.removeItem(ONBOARDING_PROGRESS_KEY)
+  } catch {
+    // Storage off: nothing to open it with.
+  }
+  changed()
 }
 
-/** True until set-up is done; follows markOnboarded and resetOnboarding. */
+/** Back to the app from set-up opened again, without finishing it. */
+export function closeOnboarding() {
+  try {
+    localStorage.removeItem(ONBOARDING_AGAIN_KEY)
+    localStorage.removeItem(ONBOARDING_PROGRESS_KEY)
+  } catch {
+    // Nothing kept anyway.
+  }
+  changed()
+}
+
+/** True while set-up was opened again after being done, so it can be left unfinished. */
+export function onboardingAgain(): boolean {
+  try {
+    return localStorage.getItem(ONBOARDING_AGAIN_KEY) === '1' && readOnboarded() !== null
+  } catch {
+    return false
+  }
+}
+
+export function needsOnboarding(): boolean {
+  return required && (readOnboarded() === null || onboardingAgain())
+}
+
+/** True until set-up is done, and while it's open again; follows the functions above. */
 export function useNeedsOnboarding(): boolean {
   const [needs, setNeeds] = useState(needsOnboarding)
   useEffect(() => {

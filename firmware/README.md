@@ -7,13 +7,14 @@ each board the website builds for:
 
 | Folder | Board | Chip | Player |
 | --- | --- | --- | --- |
-| `esper-1.9-wifi/devkit-38/` | ESP32 DevKit 38-pin (BLK on GPIO 32) | ESP32 | 939,744 bytes |
-| `esper-1.9-wifi/devkit-30/` | ESP32 DevKit 30-pin USB-C (BLK on GPIO 17) | ESP32 | 939,744 bytes |
-| `esper-1.9-wifi/c3-mini/` | ESP32-C3 Super Mini (BLK on GPIO 5) | ESP32-C3 | 982,160 bytes |
+| `esper-1.9-wifi/devkit-38/` | ESP32 DevKit 38-pin (BLK on GPIO 32) | ESP32 | 943,232 bytes |
+| `esper-1.9-wifi/devkit-30/` | ESP32 DevKit 30-pin USB-C (BLK on GPIO 17) | ESP32 | 943,232 bytes |
+| `esper-1.9-wifi/c3-mini/` | ESP32-C3 Super Mini (BLK on GPIO 5) | ESP32-C3 | 986,160 bytes |
 
 Each folder has the bootloader, partition table, `ota_data_initial.bin` and the player, and a
 `manifest.json` in the website's format (each file's offset, size and SHA-256), marked
-`"wifi": true` with the commit and ESP-IDF it was built from. `SHA256SUMS` lists every file
+`"wifi": true` with the commit and ESP-IDF it was built from, and the patches applied.
+`SHA256SUMS` lists every file
 (`sha256sum -c SHA256SUMS` on a Mac or Linux).
 
 Install the build for the board you have. A build for another board never switches the
@@ -24,6 +25,17 @@ backlight on, and the screen looks dead.
 The same source, [0xMeePok/kybernetics](https://github.com/0xMeePok/kybernetics) at **3d72f51**
 (4 December 2026, the website's newest), built with the same ESP-IDF (**v6.1**) and the website's
 own settings for each board (`firmware/sdkconfig.defaults` and `sdkconfig.board.<board>`), plus:
+
+- **A QR code to join its hotspot** ([`patches/setup-qr-code.patch`](patches/setup-qr-code.patch),
+  this app's one change to the source). While the `ESPER-XXXXXX` hotspot is on and nothing has
+  been sent to the screen, it shows "SCAN TO JOIN", a QR code, the hotspot's name and "NO
+  PASSWORD" in place of the colour test card. A phone's camera reads the code
+  (`WIFI:T:nopass;S:ESPER-XXXXXX;;`) and joins the hotspot in one tap. Once it joins your Wi-Fi
+  and the hotspot goes off, it's the test card again, and a picture always shows over both. The
+  screen makes the code itself (version 3, 29 by 29, medium error correction, `setup_card.c`) and
+  logs its rows (`setup: showing the QR code to join "ESPER-…" (mask n): …`), so it can be checked
+  against another encoder: the app's tests check it against `uqr`, which draws the same code on
+  the set-up page.
 
 - **Wi-Fi on** ([`sdkconfig.wifi`](sdkconfig.wifi)). The screen joins your Wi-Fi and is found as
   `esper-xxxxxx.local` and by Bonjour. It takes pictures, signs and games over Wi-Fi
@@ -110,11 +122,18 @@ website's layout back too.
 - In each player: Wi-Fi on and the Link off (in its settings, and its strings: the Wi-Fi routes
   `/info`, `/media`, `/log`, `/setup`, `/scan`, `/status` are in, and the "Wi-Fi off" and Link
   lines aren't), its own board, and player 1.23.0.
-- **The C3 Super Mini build runs on a real C3** (7 Dec, on the Windows PC): it starts, opens its
-  hotspot, shows the test card, takes Wi-Fi details and fails cleanly on a network that isn't
-  there (`scripts\usb-test.cmd`), and with the 10 dBm cap its hotspot is on the air at about
-  -65 dBm, seen in the PC's own Wi-Fi scan. Its player's SHA-256 is `417e8345…7129e65`
-  (`SHA256SUMS`).
+- **The C3 Super Mini build without the QR code ran on a real C3** (7 Dec, on the Windows PC): it
+  starts, opens its hotspot, shows the test card, takes Wi-Fi details and fails cleanly on a
+  network that isn't there (`scripts\usb-test.cmd`), and with the 10 dBm cap its hotspot is on the
+  air at about -65 dBm, seen in the PC's own Wi-Fi scan. That player's SHA-256 was
+  `417e8345…7129e65`.
+- **With the QR code** (`setup-qr-code.patch`), all three build with no warnings, and the patch
+  applies to the website at 3d72f51. Their players' SHA-256s are in `SHA256SUMS`.
+- **The C3 build with the QR code runs on a real C3** (7 Dec, on the Windows PC; player SHA-256
+  `f037afd8…f83c5df5`). Wiped (`scripts\usb-test.cmd -Fresh`), it shows the test card, opens
+  `ESPER-118AC0` and, 0.4 s later, draws the QR code. The code it logged is the one `uqr` makes
+  for `WIFI:T:nopass;S:ESPER-118AC0;;`, module for module, and with the same mask
+  (`src/flash/setupQr.test.ts` keeps that line).
 - **The two DevKit builds haven't run on a board yet**, so their first install is also their
   first test.
 
@@ -126,8 +145,9 @@ On Windows, with ESP-IDF v6.1 and a checkout of the website (the top of the scri
 powershell -ExecutionPolicy Bypass -File firmware\build-wifi-players.ps1
 ```
 
-It builds all three, rewrites `esper-1.9-wifi\` and `SHA256SUMS`, and leaves the website
-checkout as it was. Copy the new builds to `public/firmware/esper-1.9-wifi/` too (without
+It copies the website's firmware folder to `E:\dev\build\esper-wifi\source`, applies
+`patches\*.patch` there, builds all three, rewrites `esper-1.9-wifi\` and `SHA256SUMS`, and
+leaves the website checkout as it was. Copy the new builds to `public/firmware/esper-1.9-wifi/` too (without
 `SHA256SUMS`); `npm test` fails until the two match. A board with its own `sdkconfig.wifi.<board>` (only `c3-mini` so far) gets
 it on top, and the script stops if any of its settings didn't make it into the build. Keep this
 folder the same in the Android and iPhone repos.

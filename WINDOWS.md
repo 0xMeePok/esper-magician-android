@@ -8,7 +8,7 @@ done on 6 December 2026.
 
 | App | Repo | State |
 | --- | --- | --- |
-| Android | this one | **0.2.0** released (Releases page, and `builds/`), SHA-256 `da79b8e3…2b25`. Tested on the Mac in an Android 16 emulator; **it can't reach any screen on Android 17** (below). **0.2.1** fixes that. **0.3.0** (7 Dec) drops the mock screen and the emulator autotest, shows set-up before anything else, and finds and joins the screen's hotspot from inside the app; it builds here and passes the unit tests, and the screen's side was tested live on the C3 over USB, but it hasn't been on a phone yet. **0.4.0** (7 Dec) has all of the website's pages (Home, Shots, Bottle, Boards and Proximity), and sends players over the phone's USB when Wi-Fi can't, keeping the kind the screen runs; it builds here and passes the unit tests, and reading which player a screen runs was tried live on the C3 from this PC, but it hasn't been on a phone yet. None of 0.2.1 to 0.4.0 is released: that needs the signing key on this PC (part 1). |
+| Android | this one | **0.2.0** released (Releases page, and `builds/`), SHA-256 `da79b8e3…2b25`. Tested on the Mac in an Android 16 emulator; **it can't reach any screen on Android 17** (below). **0.2.1** fixes that. **0.3.0** (7 Dec) drops the mock screen and the emulator autotest, shows set-up before anything else, and finds and joins the screen's hotspot from inside the app; it builds here and passes the unit tests, and the screen's side was tested live on the C3 over USB, but it hasn't been on a phone yet. **0.4.0** (7 Dec) has all of the website's pages (Home, Shots, Bottle, Boards and Proximity), and sends players over the phone's USB when Wi-Fi can't, keeping the kind the screen runs; it builds here and passes the unit tests, and reading which player a screen runs was tried live on the C3 from this PC, but it hasn't been on a phone yet. **0.4.1** (7 Dec) adds the plug at the top of every page that opens set-up again, and the QR code the screen shows to join its hotspot (the Wi-Fi players, rebuilt with `firmware/patches/setup-qr-code.patch`). None of 0.2.1 to 0.4.1 is released: that needs the signing key on this PC (part 1). |
 | iPhone | [`kybernetics-ios`](https://github.com/0xMeePok/kybernetics-ios) | All code and the Xcode project are done. **Never built yet**: Xcode only runs on a Mac, so it builds and runs in the iPhone Simulator on GitHub's Macs (Actions; its TESTING.md parts 6 and 7). The repo is public, so those runs are free, but on 6 Dec GitHub wouldn't start them: the account was locked over a billing issue (part 5). |
 | macOS | [`esper-magician-macos`](https://github.com/0xMeePok/esper-magician-macos) | Not continued: the iPhone app is wanted instead. The half-done port stays on its branch `kybernetics-port`. |
 
@@ -202,9 +202,8 @@ Live, with nothing mocked: a real Android phone, the real screen and your real W
 
 4. On the phone, install the APK from `builds\` and go through set-up (TESTING.md parts 1 to 3),
    then the rest of the app (part 4).
-5. Again from fresh: `-Fresh` again on the screen, and clear the app's storage (Android Settings →
-   Apps → Kybernetics → Storage). `scripts\usb-test.cmd -Restore <folder>` puts back what `-Fresh`
-   saved.
+5. Again from fresh: `-Fresh` again on the screen, and the plug at the top right of any page in
+   the app. `scripts\usb-test.cmd -Restore <folder>` puts back what `-Fresh` saved.
 
 `scripts\usb-test.cmd -Wifi "penstamp"` runs the screen's side of set-up by itself, from fresh:
 hotspot on the air, then it asks you for the Wi-Fi password, the screen joins over USB (Improv,

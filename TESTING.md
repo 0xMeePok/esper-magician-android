@@ -24,7 +24,7 @@ screen's serial output** on each page) and by the screen's own log over USB
 - **For the USB part: a cable from the phone to the screen.** A USB-C phone and the C3 or the
   30-pin DevKit: a USB-C to USB-C data cable. The 38-pin DevKit (micro-USB) or a USB-A cable: a
   USB-C OTG adapter. The phone has to support USB host ("OTG"); most do.
-- **The app:** `builds/Kybernetics-0.4.0-android.apk` (its SHA-256 is in the `.sha256` next to
+- **The app:** `builds/Kybernetics-0.4.1-android.apk` (its SHA-256 is in the `.sha256` next to
   it), or the same file from the repo's **Releases** page. It must be signed: Android won't
   install an `-unsigned.apk`.
 - **This Windows PC with the screen on USB**, for starting the screen fresh and reading its log
@@ -44,7 +44,7 @@ screen's serial output** on each page) and by the screen's own log over USB
    details → Install anyway** (wording varies by phone).
 4. Or, with **USB debugging** on (Settings → About phone → tap **Build number** 7 times →
    System → Developer options → USB debugging), plug the phone in and run
-   `adb install -r builds\Kybernetics-0.4.0-android.apk`. That cable is for the app; the screen's
+   `adb install -r builds\Kybernetics-0.4.1-android.apk`. That cable is for the app; the screen's
    own cable is another one (part 5).
 
 ## 2. Start from fresh, every time
@@ -56,12 +56,12 @@ scripts\usb-test.cmd -Fresh
 ```
 
 It backs up the screen's settings and picture (to `test-results\<time>-fresh\`), wipes them,
-restarts the screen and checks it acts like a new one: "no Wi-Fi saved yet", the test card, and
-its hotspot `ESPER-XXXXXX` on. Then it scans with this PC's own Wi-Fi until the hotspot shows up
+restarts the screen and checks it acts like a new one: "no Wi-Fi saved yet", the test card, its
+hotspot `ESPER-XXXXXX` on, and then the QR code that joins it. Then it scans with this PC's own Wi-Fi until the hotspot shows up
 and prints its signal, for example:
 
 ```
-ok   starts fresh: hotspot "ESPER-118AC0" is on (no password); the test card is showing
+ok   starts fresh: hotspot "ESPER-118AC0" is on (no password); the QR code that joins it is showing
 ok   its hotspot is on the air: ESPER-118AC0 at -64 dBm on channel 1, in this computer's own Wi-Fi scan
 ```
 
@@ -75,9 +75,9 @@ scripts\usb-test.cmd -Watch
 It doesn't restart the screen, and keeps a copy in `test-results\<time>-log.txt`. Afterwards,
 `scripts\usb-test.cmd -Restore <folder>` puts back what `-Fresh` saved; or run `-Fresh` again.
 
-**The app.** Set-up shows by itself on the app's first start. To go through it again, start the
-app from nothing (it also forgets your uploads and the screen): Android **Settings → Apps →
-Kybernetics → Storage → Clear storage**.
+**The app.** Set-up shows by itself on the app's first start. To go through it again, tap the
+plug at the top right of any page. To start the app from nothing (it also forgets your uploads
+and the screen): Android **Settings → Apps → Kybernetics → Storage → Clear storage**.
 
 ## 3. Set-up (the first thing the app shows)
 
@@ -87,8 +87,13 @@ Kybernetics → Storage → Clear storage**.
       screen**, **It’s already on my Wi-Fi** and, on a phone that can use USB devices, **It’s
       plugged into this phone**. No dock: no other page until set-up is done, whatever link
       opened the app.
-- [ ] **Set up my screen** → step 1, *power*: the colour bars. The screen shows its test card.
-      **It’s showing colour bars**.
+- [ ] The picture of a new screen shows "SCAN TO JOIN", a QR code, `ESPER-XXXXXX` and "NO
+      PASSWORD", as the real screen draws it.
+- [ ] **Set up my screen** → step 1, *power*: the QR code. The screen shows the colour test card
+      for a moment, then, once its hotspot is on, "SCAN TO JOIN", a QR code, its name (for
+      example `ESPER-118AC0`) and "NO PASSWORD". **It’s showing a QR code**.
+- [ ] Point a phone's camera at the screen's QR code (an iPhone's Camera, or Android's camera or
+      Google Lens): it offers to join `ESPER-118AC0`, and joins with one tap.
 - [ ] Step 2, *its wi-fi*. The app asks for **Nearby devices** (Android 13 and newer) or
       **Location** (Android 12 and older; Location must also be switched on): **Allow**. The
       screen's hotspot appears, for example **ESPER-118AC0**, with signal bars and its dBm.
@@ -131,6 +136,10 @@ own tabs under the title (link has **Boards** and **Proximity**).
       red star, the keychain, the slides and the cards below.
 - [ ] **Dark mode** switches the whole app to dark and back, and stays after you reopen it.
 - [ ] The dock takes you to each section, and Android's back gesture goes back a page.
+- [ ] The small plug at the top right, next to GITHUB, on every page: set-up opens again from its
+      start, with **back to the app** beside "set-up". Go a step or two in, then **back to the
+      app**: the same page as before, and sending still goes to the same screen. Open it again
+      and finish it: the app uses the screen you found this time.
 
 **Pictures (show → Pictures)**
 
@@ -216,8 +225,9 @@ screen into the phone (see "What you need").
 `scripts\usb-test.cmd` checks the screen's side of set-up with no phone, from fresh each run:
 
 1. backs up the screen's settings and picture, **wipes them**, restarts it and checks it acts
-   like a new screen: "no Wi-Fi saved yet", its hotspot on, the test card, and "ready for Wi-Fi
-   details" over Improv;
+   like a new screen: "no Wi-Fi saved yet", its hotspot on, the test card and then the QR code
+   that joins the hotspot (its name, and the code's three finders), and "ready for Wi-Fi details"
+   over Improv;
 2. scans with this PC's Wi-Fi until the hotspot shows up, and reports its signal (skipped when
    the PC has no Wi-Fi adapter);
 3. gives it Wi-Fi details over USB (Improv). The hotspot page's Join (what the app sends) and

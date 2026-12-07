@@ -5,7 +5,7 @@ import { readKnownDevice } from './flash/deviceStore.ts'
 import { setSetupDriver } from './flash/setup.ts'
 import { browserDriver, setFlashDriver } from './flash/useFlash.ts'
 import { clearAppLog, formatAppLog } from './native/appLog.ts'
-import { ONBOARDING_PROGRESS_KEY, readOnboarded, setOnboardingRequired } from './onboarding.ts'
+import { markOnboarded, ONBOARDING_AGAIN_KEY, ONBOARDING_PROGRESS_KEY, readOnboarded, setOnboardingRequired } from './onboarding.ts'
 import { button, calls, click, fakeFlash, fakeSetup, mount, resetCalls, settle, submit, type, unmount, waitFor } from './onboardingTestKit.tsx'
 
 /**
@@ -54,8 +54,8 @@ describe('set-up before anything else', () => {
 
     await click(button('Set up my screen'))
     expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('power')
-    expect(text()).toContain('colour bars')
-    await click(button('It’s showing colour bars'))
+    expect(text()).toContain('shows a QR code that joins it')
+    await click(button('It’s showing a QR code'))
 
     // No Android bridge: join it in Wi-Fi settings, then say so.
     expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('its wi-fi')
@@ -97,7 +97,7 @@ describe('set-up before anything else', () => {
     setSetupDriver(fakeSetup([{ state: 'failed', ssid: 'HomeWiFi', problem: 'wrong password' }]))
     await mount('/')
     await click(button('Set up my screen'))
-    await click(button('It’s showing colour bars'))
+    await click(button('It’s showing a QR code'))
     await click(button('I’m on its Wi-Fi'))
     await settle()
     await click(document.querySelector('input[name="onboarding-network"][value="HomeWiFi"]'))
@@ -118,7 +118,7 @@ describe('set-up before anything else', () => {
     })
     await mount('/')
     await click(button('Set up my screen'))
-    await click(button('It’s showing colour bars'))
+    await click(button('It’s showing a QR code'))
     await click(button('I’m on its Wi-Fi'))
     await settle()
     expect(text()).toContain('The screen didn’t answer at 192.168.4.1 (timed out). Is this phone on its ESPER Wi-Fi?')
@@ -160,5 +160,51 @@ describe('set-up before anything else', () => {
     expect(readOnboarded()).toMatchObject({ screen: null })
     expect(window.location.pathname).toBe('/pictures')
     expect(document.querySelector('nav.dock')).toBeTruthy()
+  })
+
+  it('opens again from the plug at the top of every page, and can be left unfinished', async () => {
+    markOnboarded('http://192.168.0.31/', 1000)
+    setFlashDriver({ ...browserDriver, hasWebSerial: () => true })
+    await mount('/shots')
+    expect(document.querySelector('nav.dock')).toBeTruthy()
+    expect(text()).toContain('A shot counter')
+    // Set-up was done, so there's no way back to the app from the first run of it, only from this one.
+    const plug = document.querySelector<HTMLButtonElement>('.site-bar__setup')
+    expect(plug?.getAttribute('aria-label')).toBe('Set up a screen')
+
+    await click(plug)
+    expect(text()).toContain('let’s get your screen talking to your phone')
+    expect(document.querySelector('nav.dock')).toBeNull()
+    // Gone part way, then back to the app: as it was, the screen it knew included.
+    await click(button('Set up my screen'))
+    expect(document.querySelector('.onboarding__steps [aria-current="step"]')?.textContent).toContain('power')
+    await click(button('back to the app'))
+    expect(document.querySelector('nav.dock')).toBeTruthy()
+    expect(text()).toContain('A shot counter')
+    expect(readOnboarded()).toEqual({ at: 1000, screen: 'http://192.168.0.31/' })
+    expect(localStorage.getItem(ONBOARDING_AGAIN_KEY)).toBeNull()
+    expect(localStorage.getItem(ONBOARDING_PROGRESS_KEY)).toBeNull()
+
+    // Opened again, it starts from the beginning and stays open across a restart of the app.
+    await click(document.querySelector('.site-bar__setup'))
+    unmount()
+    await mount('/shots')
+    expect(text()).toContain('let’s get your screen talking to your phone')
+    // Finished this time: the app knows the new answer, and set-up is closed again.
+    await click(button('It’s plugged into this phone'))
+    await click(button('Start using Kybernetics'))
+    expect(readOnboarded()).toMatchObject({ screen: null })
+    expect(localStorage.getItem(ONBOARDING_AGAIN_KEY)).toBeNull()
+    expect(document.querySelector('nav.dock')).toBeTruthy()
+  })
+
+  it('has no way back to the app the first time through', async () => {
+    await mount('/')
+    expect(button('back to the app')).toBeUndefined()
+    // Nor does a stray "again" mark open it once set-up is done for real elsewhere.
+    localStorage.setItem(ONBOARDING_AGAIN_KEY, '1')
+    unmount()
+    await mount('/')
+    expect(button('back to the app')).toBeUndefined()
   })
 })

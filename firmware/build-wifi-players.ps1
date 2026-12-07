@@ -3,8 +3,10 @@
 # 0xMeePok/kybernetics, and puts what to install in firmware\esper-1.9-wifi\<board>\.
 #
 # The website's players have had Wi-Fi off since 1.6.1, so this app can't reach a screen running
-# one. These are the same source, built with the same ESP-IDF (v6.1), with Wi-Fi on; README.md
-# here says what that changes and how to install them.
+# one. These are the same source, built with the same ESP-IDF (v6.1), with Wi-Fi on, and with this
+# app's changes in firmware\patches applied (setup-qr-code.patch: while its setup hotspot is on,
+# the screen shows a QR code that joins it, in place of the colour test card); README.md here
+# says what that changes and how to install them.
 #
 # Needs ESP-IDF v6.1, with its tools for the ESP32 and the C3:
 #   git clone -b v6.1 --recursive https://github.com/espressif/esp-idf.git E:\dev\esp-idf
@@ -15,8 +17,8 @@
 #   powershell -ExecutionPolicy Bypass -File firmware\build-wifi-players.ps1
 #
 # -Website    the website checkout to build from (default E:\dev\ref\kybernetics). It isn't
-#             changed, apart from ESP-IDF's managed_components\ and dependencies.lock in its
-#             firmware folder, which its .gitignore leaves out
+#             changed: its firmware folder is copied to <BuildRoot>\source, and the patches are
+#             applied there
 # -IdfPath    ESP-IDF (default E:\dev\esp-idf)
 # -BuildRoot  where the builds go (default E:\dev\build\esper-wifi)
 # -Boards     which boards (default all three)
@@ -29,14 +31,15 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $out = Join-Path $here 'esper-1.9-wifi'
-$fw = Join-Path $Website 'firmware'
+$websiteFw = Join-Path $Website 'firmware'
+$patches = @(Get-ChildItem (Join-Path $here 'patches') -Filter *.patch | Sort-Object Name)
 function ConvertTo-Slash([string]$path) { $path -replace '\\', '/' }
 
 # ESP-IDF's tools on E:, not in the user folder on C:.
 if (-not $env:IDF_TOOLS_PATH) { $env:IDF_TOOLS_PATH = [Environment]::GetEnvironmentVariable('IDF_TOOLS_PATH', 'User') }
 if (-not $env:IDF_TOOLS_PATH) { $env:IDF_TOOLS_PATH = 'E:\dev\.espressif' }
 if (-not (Test-Path (Join-Path $IdfPath 'export.ps1'))) { throw "No ESP-IDF at $IdfPath (see the top of this script)." }
-if (-not (Test-Path (Join-Path $fw 'main\network.h'))) { throw "No website checkout at $Website." }
+if (-not (Test-Path (Join-Path $websiteFw 'main\network.h'))) { throw "No website checkout at $Website." }
 
 # From here native tools run, and they write progress to stderr, which Windows PowerShell would
 # turn into errors under 'Stop'. Their exit codes are checked instead.
@@ -46,14 +49,32 @@ if (-not (Get-Command idf.py -ErrorAction SilentlyContinue)) { throw "ESP-IDF's 
 $idfVersion = "$(& git -C $IdfPath describe --tags 2>$null)"
 $commit = "$(& git -C $Website rev-parse --short HEAD)"
 $changed = & git -C $Website status --porcelain --untracked-files=no
-$version = [regex]::Match((Get-Content (Join-Path $fw 'main\network.h') -Raw), '#define ESPER_FIRMWARE_VERSION "([^"]+)"').Groups[1].Value
+$version = [regex]::Match((Get-Content (Join-Path $websiteFw 'main\network.h') -Raw), '#define ESPER_FIRMWARE_VERSION "([^"]+)"').Groups[1].Value
 Write-Host "ESPER player $version, from 0xMeePok/kybernetics at $commit, with ESP-IDF $idfVersion"
 if ($changed) { Write-Warning "The website checkout has local changes; the builds include them:`n$($changed -join "`n")" }
+
+# A copy of the website's firmware folder (with the components ESP-IDF already fetched for it, so
+# nothing is downloaded again), with this app's patches applied. Whitespace is ignored in their
+# context lines, because the checkout's line endings depend on the computer.
+$fw = Join-Path $BuildRoot 'source'
+if (Test-Path $fw) { Remove-Item -Recurse -Force $fw }
+& robocopy $websiteFw $fw /E /XD build /XF sdkconfig sdkconfig.old /NFL /NDL /NJH /NJS | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Copying $websiteFw failed." }
+foreach ($patch in $patches) {
+    Push-Location $fw
+    & git apply --ignore-whitespace --whitespace=nowarn $patch.FullName
+    $applied = $LASTEXITCODE -eq 0
+    Pop-Location
+    if (-not $applied) { throw "$($patch.Name) doesn't apply to the website at $commit." }
+    Write-Host "applied $($patch.Name)"
+}
+$patchNames = ($patches | ForEach-Object { $_.BaseName }) -join ','
 
 # Marks each manifest as the Wi-Fi build, and where and how it was built.
 $marker = @'
 import json, sys
 path, commit, idf = sys.argv[1:4]
+patches = sys.argv[4] if len(sys.argv) > 4 else ""
 with open(path) as f:
     manifest = json.load(f)
 marked = {}
@@ -62,6 +83,8 @@ for key, value in manifest.items():
     if key == "version":
         marked["wifi"] = True
         marked["source"] = "github.com/0xMeePok/kybernetics at " + commit
+        if patches:
+            marked["patches"] = patches.split(",")
         marked["idf"] = idf
 with open(path, "w", newline="\n") as f:
     f.write(json.dumps(marked, indent=2) + "\n")
@@ -73,6 +96,11 @@ foreach ($board in $Boards) {
     $sdkconfig = Join-Path $build 'sdkconfig'
     # A board on another chip needs a fresh build folder, not just a new sdkconfig.
     if ((Test-Path $sdkconfig) -and -not (Select-String -Path $sdkconfig -Pattern "^CONFIG_IDF_TARGET=`"$target`"" -Quiet)) {
+        Remove-Item -Recurse -Force $build
+    }
+    # So does one made from another source folder (before the patches, the website's own).
+    $cache = Join-Path $build 'CMakeCache.txt'
+    if ((Test-Path $cache) -and -not (Select-String -Path $cache -SimpleMatch -Pattern "CMAKE_HOME_DIRECTORY:INTERNAL=$(ConvertTo-Slash $fw)" -Quiet)) {
         Remove-Item -Recurse -Force $build
     }
     New-Item -ItemType Directory -Force $build | Out-Null
@@ -109,7 +137,7 @@ foreach ($board in $Boards) {
     if ($LASTEXITCODE) { throw "Copying the $board build failed." }
     $markerFile = Join-Path $build 'mark_manifest.py'
     [IO.File]::WriteAllText($markerFile, $marker)
-    & python $markerFile (Join-Path $boardOut 'manifest.json') $commit $idfVersion
+    & python $markerFile (Join-Path $boardOut 'manifest.json') $commit $idfVersion $patchNames
     if ($LASTEXITCODE) { throw "Marking the $board manifest failed." }
 }
 

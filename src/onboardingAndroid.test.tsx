@@ -76,7 +76,7 @@ const text = () => document.body.textContent ?? ''
 async function toHotspotStep() {
   await mount('/')
   await click(button('Set up my screen'))
-  await click(button('It’s showing colour bars'))
+  await click(button('It’s showing a QR code'))
 }
 
 describe('set-up on Android', () => {
@@ -120,7 +120,7 @@ describe('set-up on Android', () => {
     )
     expect(calls.status).toBeUndefined()
     await click(button('show how'))
-    expect(text()).toContain('join ESPER-… (no password)')
+    expect(text()).toContain('Point your phone’s camera at the QR code on the screen and tap to join ESPER-…')
     expect(text()).toContain('If Android asks whether to stay connected, choose to stay.')
   })
 })

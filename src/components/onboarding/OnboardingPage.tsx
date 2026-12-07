@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import DiscoveryPanel from '../DiscoveryPanel.tsx'
 import Footer from '../Footer.tsx'
 import { Brand } from '../Header.tsx'
 import ThemeToggle from '../ThemeToggle.tsx'
 import { problemWords, useSetup } from '../../flash/setup.ts'
 import { FLASH_COPY } from '../../flash/copy.ts'
+import { setupQrModules } from '../../flash/setupQr.ts'
 import { busy as flashBusy, flashDriver, useFlash } from '../../flash/useFlash.ts'
 import { screenAddress, WifiError, type ScreenInfo } from '../../flash/wifi.ts'
 import { mediaBudget } from '../../flashLayout.ts'
@@ -22,7 +23,7 @@ import {
   type HotspotScan,
 } from '../../native/hotspot.ts'
 import { ON_ANDROID, ON_IOS } from '../../native/platform.ts'
-import { markOnboarded, ONBOARDING_PROGRESS_KEY } from '../../onboarding.ts'
+import { closeOnboarding, markOnboarded, onboardingAgain, ONBOARDING_PROGRESS_KEY } from '../../onboarding.ts'
 import { navigate } from '../../route.ts'
 import { SCREEN, SCREEN_ID } from '../../screens.ts'
 import './onboarding.css'
@@ -78,6 +79,8 @@ function saveProgress(progress: Progress) {
 export default function OnboardingPage() {
   const [progress, setProgressState] = useState<Progress>(readProgress)
   const [found, setFound] = useState<{ url: string; info: ScreenInfo } | null>(null)
+  // Opened again from the top bar's plug, after set-up was done: it can be left unfinished.
+  const [again] = useState(onboardingAgain)
   const flash = useFlash({ screen: SCREEN, budget: mediaBudget(SCREEN_ID), source: NOTHING, identity: () => null })
   const setup = useSetup(() => {
     // Handled below, once /status says it joined.
@@ -112,7 +115,14 @@ export default function OnboardingPage() {
       <header className="site-header">
         <div className="site-bar">
           <Brand />
-          <span className="onboarding__meta">set-up</span>
+          <div className="onboarding__bar-end">
+            <span className="onboarding__meta">set-up</span>
+            {again ? (
+              <button type="button" className="onboarding__leave" onClick={closeOnboarding}>
+                back to the app
+              </button>
+            ) : null}
+          </div>
         </div>
       </header>
       <ThemeToggle />
@@ -218,7 +228,7 @@ function Welcome({
         <h1 id="onboarding-heading">let’s get your screen talking to your phone</h1>
         <p className="onboarding__serif">two minutes, one Wi-Fi password :3</p>
       </div>
-      <TestCard label="a new screen" />
+      <SetupScreen label="a new screen" />
       <div className="onboarding__tail">
         <p>
           Your screen gets everything over Wi-Fi. First it joins your home Wi-Fi: the app hands it the details over its own
@@ -242,7 +252,65 @@ function Welcome({
   )
 }
 
-/** A screen with nothing saved shows colour bars: its test card (firmware test_card.c). */
+/**
+ * A screen with no Wi-Fi saved: a QR code that joins its hotspot, laid out as the player draws it
+ * on its 170 by 320 screen (setup_card.c in firmware/patches/setup-qr-code.patch).
+ */
+function SetupScreen({ label, name }: { label: string; name?: string }) {
+  const ssid = name ?? 'ESPER-XXXXXX'
+  const modules = useMemo(() => setupQrModules(ssid), [ssid])
+  // As on the screen: four pixels a module, four light modules round the code, centred.
+  const size = modules.length
+  const module = 4
+  const side = module * (size + 8)
+  const top = Math.floor((320 - (14 + 12 + side + 12 + 14 + 6 + 7)) / 2)
+  const x0 = Math.floor((170 - side) / 2)
+  const codeTop = top + 14 + 12
+  const runs: { x: number; y: number; length: number }[] = []
+  modules.forEach((row, y) => {
+    for (let x = 0; x < size; ) {
+      let length = 0
+      while (x + length < size && row[x + length]) length++
+      if (length) runs.push({ x, y, length })
+      x += length || 1
+    }
+  })
+  return (
+    <figure className="onboarding__screen">
+      <div className="onboarding__bezel" aria-hidden="true">
+        <svg className="onboarding__setup-card" viewBox="0 0 170 320" shapeRendering="crispEdges">
+          <rect width="170" height="320" fill="#000000" />
+          <text x="85" y={top + 12} textAnchor="middle" className="onboarding__setup-text">
+            SCAN TO JOIN
+          </text>
+          <rect x={x0} y={codeTop} width={side} height={side} fill="#ffffff" />
+          {runs.map((run) => (
+            <rect
+              key={`${run.x},${run.y}`}
+              x={x0 + (run.x + 4) * module}
+              y={codeTop + (run.y + 4) * module}
+              width={run.length * module}
+              height={module}
+              fill="#000000"
+            />
+          ))}
+          <text x="85" y={codeTop + side + 12 + 12} textAnchor="middle" className="onboarding__setup-text">
+            {ssid}
+          </text>
+          <text x="85" y={codeTop + side + 12 + 14 + 6 + 7} textAnchor="middle" className="onboarding__setup-note">
+            NO PASSWORD
+          </text>
+        </svg>
+      </div>
+      <figcaption>
+        <span>{label}</span>
+        <span>{ssid}</span>
+      </figcaption>
+    </figure>
+  )
+}
+
+/** A screen with nothing sent to it and no hotspot on shows colour bars: its test card (firmware test_card.c). */
 function TestCard({ label, name }: { label: string; name?: string }) {
   return (
     <figure className="onboarding__screen">
@@ -293,19 +361,20 @@ function Card({ title, onBack, children }: { title: string; onBack?: () => void;
 function Power({ onNext }: { onNext: () => void }) {
   return (
     <div className="onboarding__power">
-      <TestCard label="what it shows" />
+      <SetupScreen label="what it shows" />
       <div className="onboarding__copy">
         <p>Plug it into USB power: a phone charger or a computer.</p>
         <p>
-          A screen with no Wi-Fi saved shows <strong>colour bars</strong> and opens its own Wi-Fi, called <strong>ESPER-</strong> and six
-          letters and numbers, with no password.
+          A screen with no Wi-Fi saved opens its own Wi-Fi, called <strong>ESPER-</strong> and six letters and numbers, with no
+          password, and shows a <strong>QR code</strong> that joins it.
         </p>
         <p className="helper">
           Set up before? It joins that Wi-Fi instead, and opens its own again only once it can’t reach it, after about half a minute.
+          A screen with an older player shows colour bars in place of the QR code.
         </p>
         <div className="onboarding__actions">
           <button type="button" className="button" onClick={onNext}>
-            It’s showing colour bars
+            It’s showing a QR code
           </button>
         </div>
       </div>
@@ -414,7 +483,8 @@ function HotspotStep({ setup }: { setup: Setup }) {
       {manual || !CAN_FIND_HOTSPOTS ? (
         <ol className="onboarding__manual">
           <li>
-            Open {WIFI_SETTINGS} and join <strong>ESPER-…</strong> (no password).{' '}
+            Point your phone’s camera at the QR code on the screen and tap to join <strong>ESPER-…</strong>. Or open {WIFI_SETTINGS} and
+            join it there (no password).{' '}
             <button type="button" className="link-button" onClick={() => void openWifiSettings()}>
               {ON_IOS ? 'Open Settings' : 'Open Wi-Fi settings'}
             </button>
@@ -496,7 +566,7 @@ function NotShowing() {
         <strong>Not showing up?</strong>
       </p>
       <ul>
-        <li>Check the screen shows colour bars. If it shows something else, it has Wi-Fi saved: wait half a minute, or set it up fresh.</li>
+        <li>Check the screen shows a QR code. If it shows something else, it has Wi-Fi saved: wait half a minute, or set it up fresh.</li>
         <li>Bring the phone right next to it. The screen’s antenna is tiny.</li>
         <li>Unplug the screen and plug it back in, then wait ten seconds.</li>
       </ul>

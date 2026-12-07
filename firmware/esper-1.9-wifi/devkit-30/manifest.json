@@ -3,6 +3,9 @@
   "version": "1.23.0",
   "wifi": true,
   "source": "github.com/0xMeePok/kybernetics at 3d72f51",
+  "patches": [
+    "setup-qr-code"
+  ],
   "idf": "v6.1",
   "screen": "1.9",
   "board": "devkit-30",
@@ -33,8 +36,8 @@
         {
           "path": "esper_player.bin",
           "offset": 65536,
-          "size": 939744,
-          "sha256": "d81577e05663eee4b2e49289c163d6bc0e8fc782f52fff321861ed423f373227"
+          "size": 943232,
+          "sha256": "f8df3defc4013c4225f7d22c85ff076229aee82968ee6f0d6d64fbb19925aceb"
         }
       ]
     }

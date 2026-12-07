@@ -11,6 +11,32 @@
   color: var(--color-secondary);
 }
 
+.onboarding__bar-end {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+/* Set-up opened again: back to the app without finishing it. */
+.onboarding__leave {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.onboarding__leave:hover,
+.onboarding__leave:focus-visible {
+  color: var(--star);
+}
+
 .onboarding__main {
   flex: 1;
   display: flex;
@@ -80,7 +106,7 @@
   cursor: not-allowed;
 }
 
-/* A screen fresh out of the box: its test card's colour bars, in a bezel, in corner brackets. */
+/* A screen fresh out of the box: its QR code (or its test card's colour bars), in a bezel, in corner brackets. */
 .onboarding__screen {
   margin: 0;
   display: flex;
@@ -105,6 +131,27 @@
   padding: 10px;
   background: var(--color-bezel);
   box-shadow: var(--shadow);
+}
+
+/* What the player draws while its hotspot is on, in the screen's own 170 by 320 pixels. */
+.onboarding__setup-card {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.onboarding__setup-text {
+  fill: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 1px;
+}
+
+.onboarding__setup-note {
+  fill: #a0a0a0;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.5px;
 }
 
 .onboarding__bars {

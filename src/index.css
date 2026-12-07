@@ -183,6 +183,30 @@ input {
   color: var(--star);
 }
 
+/* Set-up again: a small plug before the links, quiet until pointed at. */
+.site-bar__links {
+  align-items: center;
+}
+
+.site-bar__setup {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -6px -6px -6px 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-secondary);
+  cursor: pointer;
+}
+
+.site-bar__setup:hover,
+.site-bar__setup:focus-visible {
+  color: var(--star);
+}
+
 /* Each page's title: big italic serif over a rule, its section's tabs beneath. */
 .page-title {
   display: flex;

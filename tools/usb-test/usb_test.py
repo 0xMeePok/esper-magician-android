@@ -214,6 +214,26 @@ def start(screen: Screen, seconds: float = 12) -> str:
     return "\n".join(lines + more)
 
 
+QR_LINE = re.compile(r'showing the QR code to join "([^"]+)" \(mask (\d)\): ([0-9a-f]{232})')
+
+
+def setup_qr(text: str) -> tuple[str, list[list[bool]]] | None:
+    """The QR code the screen says it drew to join its hotspot (firmware/patches/setup-qr-code.patch):
+    the network's name and its 29 rows of modules, or None if it drew none."""
+    found = QR_LINE.search(text)
+    if not found:
+        return None
+    rows = found.group(3)
+    return found.group(1), [[(int(rows[y * 8:y * 8 + 8], 16) >> x) & 1 == 1 for x in range(29)] for y in range(29)]
+
+
+def has_finders(modules: list[list[bool]]) -> bool:
+    """A QR code's three finders, where they belong: a sign it was made whole."""
+    def finder(x0: int, y0: int) -> bool:
+        return all(modules[y0 + y][x0 + x] == (max(abs(x - 3), abs(y - 3)) != 2) for y in range(7) for x in range(7))
+    return finder(0, 0) and finder(22, 0) and finder(0, 22)
+
+
 def improv_state(screen: Screen) -> int | None:
     packets, _ = screen.improv(0x02, until=IMPROV_STATE)
     state = [d[0] for k, d in packets if k == IMPROV_STATE and d]
@@ -309,6 +329,9 @@ def main() -> int:
         r.check("says no Wi-Fi saved yet", "no Wi-Fi saved yet" in text)
         r.check("opens its setup hotspot", bool(hotspot), f'"{hotspot.group(1)}", no password, http://192.168.4.1/' if hotspot else "no 'hotspot on' line")
         r.check("shows the test card (no picture yet)", "no picture yet: showing the test card" in text)
+        qr = setup_qr(text)
+        r.check("then a QR code that joins its hotspot", bool(qr and hotspot and qr[0] == hotspot.group(1) and has_finders(qr[1])),
+                f'for "{qr[0]}", 29 by 29' if qr else "no QR code line: install the player from firmware/")
         packets, _ = screen.improv(0x03, until=IMPROV_RESULT)
         info = [d for k, d in packets if k == IMPROV_RESULT]
         r.check("Improv: what it is", bool(info), ", ".join(strings(info[0])) if info else "no answer")
@@ -445,8 +468,9 @@ def fresh_or_restore(port: str, restore: str | None) -> int:
                 f'joining its saved Wi-Fi "{joining.group(1)}"' if joining else
                 f'no Wi-Fi saved: hotspot "{hotspot.group(1)}"' if hotspot else "started")
     else:
+        shows = "the QR code that joins it is showing" if setup_qr(text) else "the test card is showing"
         r.check("starts fresh", "no Wi-Fi saved yet" in text and bool(hotspot),
-                f'hotspot "{hotspot.group(1)}" is on (no password); the test card is showing' if hotspot else "no hotspot line")
+                f'hotspot "{hotspot.group(1)}" is on (no password); {shows}' if hotspot else "no hotspot line")
         if hotspot:
             on_air(r, hotspot.group(1))
         print(f"\nTo put it back afterwards: scripts\\usb-test.cmd -Restore {folder}")

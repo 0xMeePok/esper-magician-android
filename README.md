@@ -14,9 +14,10 @@ phone, which also installs its player.
   fresh every time from Windows over USB: [TESTING.md](TESTING.md). Nothing is mocked.
 - **Set-up comes first.** Until a screen answers on your Wi-Fi, or you say it's plugged into the
   phone, the app shows only its set-up: plug the screen in, join its `ESPER-XXXXXX` hotspot (on
-  Android 10 and newer the app finds it in the phone's own Wi-Fi scan and joins it itself), pick
-  your home Wi-Fi, then the app finds the screen there. To go through it again, clear the app's
-  storage (Android Settings → Apps → Kybernetics → Storage).
+  Android 10 and newer the app finds it in the phone's own Wi-Fi scan and joins it itself; any
+  phone's camera joins it from the QR code the screen shows), pick your home Wi-Fi, then the app
+  finds the screen there. To go through it again, tap the plug at the top right of any page;
+  **back to the app** leaves it unfinished, as things were.
 - The iPhone app is a separate repo, `kybernetics-ios`, with the same page code inside. iPhones
   can't talk to USB serial devices, so it stays Wi-Fi only. The Mac app (`esper-magician-macos`)
   stays at 0.1.0 with the old design.
@@ -29,7 +30,10 @@ A screen's player (its firmware) comes in two kinds, and the radio can do only o
   between boards on. It takes everything over USB, and its Link runs Boards and Proximity.
 - **The same player with Wi-Fi on** (`firmware/esper-1.9-wifi/`, built here, copied to
   `public/firmware/esper-1.9-wifi/`): it joins your Wi-Fi, takes sends over Wi-Fi and keeps its
-  log for the app, and opens its `ESPER-XXXXXX` hotspot when it has no Wi-Fi. No Link.
+  log for the app, and opens its `ESPER-XXXXXX` hotspot when it has no Wi-Fi. While the hotspot
+  is on and nothing has been sent to it, it shows a QR code that joins the hotspot, in place of
+  the colour test card (this app's one change to the website's source, `firmware/patches/`). No
+  Link.
 
 **A USB send puts back the kind the screen already runs.** Before writing, the app restarts the
 screen and reads its start-up log: the website's player says `Wi-Fi off in this build`, one with

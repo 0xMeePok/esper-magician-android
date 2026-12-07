@@ -1,4 +1,5 @@
 import type { MouseEvent } from 'react'
+import { openOnboarding } from '../onboarding.ts'
 import { labelOf, navigate, pathFor, sectionOf, SECTIONS, type PageId } from '../route.ts'
 import ThemeToggle from './ThemeToggle.tsx'
 
@@ -84,6 +85,20 @@ function Dock({ page }: { page: PageId }) {
   )
 }
 
+/** A plug, in the dock's pixel style: set-up starts with plugging the screen in. */
+const SETUP_ICON = 'M5 1h1v4h-1zM10 1h1v4h-1zM3 5h10v1h-10zM3 6h1v3h-1zM12 6h1v3h-1zM4 9h1v1h-1zM11 9h1v1h-1zM5 10h6v1h-6zM7 11h2v4h-2z'
+
+/** Set-up again, from the corner of the top bar: out of the way, but on every page. */
+function SetupAgain() {
+  return (
+    <button type="button" className="site-bar__setup" aria-label="Set up a screen" title="Set up a screen" onClick={openOnboarding}>
+      <svg width="16" height="16" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
+        <path d={SETUP_ICON} fill="currentColor" />
+      </svg>
+    </button>
+  )
+}
+
 export function Brand() {
   return (
     <a href="/" className="brand" onClick={(event) => go(event, 'home')}>
@@ -104,6 +119,7 @@ export default function Header({ page }: { page: PageId }) {
         <div className="site-bar">
           <Brand />
           <nav className="site-bar__links" aria-label="Elsewhere">
+            <SetupAgain />
             <a href={GITHUB} target="_blank" rel="noreferrer">
               GitHub
             </a>
